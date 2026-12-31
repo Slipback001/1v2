@@ -1,0 +1,768 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#07111f">
+<meta property="og:title" content="エアホッケー対戦">
+<meta property="og:description" content="ルームを作って招待コードを送るだけ。スマホ同士で通信対戦できるエアホッケー。">
+<title>エアホッケー対戦</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js"></script>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; height: 100%; overscroll-behavior: none; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    background: radial-gradient(120% 90% at 50% 0%, #12315c 0%, #07111f 55%, #040a14 100%);
+    color: #eef6ff;
+    display: flex; flex-direction: column; align-items: center;
+    min-height: 100dvh;
+    padding: env(safe-area-inset-top) 10px env(safe-area-inset-bottom);
+    user-select: none; -webkit-user-select: none;
+  }
+  header {
+    width: min(100%, 480px);
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 2px 8px; gap: 8px;
+  }
+  .scorebox { text-align: center; min-width: 86px; }
+  .scorebox .who { font-size: 12px; color: #9fc3e8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
+  .scorebox .num { font-size: 34px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+  .scorebox.me .num { color: #38e1ff; }
+  .scorebox.opp .num { color: #ff5d7e; }
+  #status { flex: 1; text-align: center; font-size: 13px; color: #cfe6ff; line-height: 1.35; }
+  #ping { display: block; font-size: 11px; color: #7fa6c9; }
+  #stage {
+    position: relative;
+    width: min(100%, 480px, calc((100dvh - 150px) * 0.5833));
+    aspect-ratio: 420 / 720;
+  }
+  canvas {
+    width: 100%; height: 100%; display: block;
+    border-radius: 18px;
+    box-shadow: 0 18px 50px rgba(0,0,0,.55), 0 0 0 2px rgba(120,200,255,.25);
+    touch-action: none;
+    background: #0a1c33;
+  }
+  .overlay {
+    position: absolute; inset: 0; border-radius: 18px;
+    background: rgba(4, 12, 24, .82);
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 22px; text-align: center; gap: 12px; z-index: 5;
+  }
+  .overlay[hidden] { display: none; }
+  h1 { margin: 0; font-size: 30px; letter-spacing: .04em; }
+  h1 .accent { color: #38e1ff; }
+  .sub { margin: 0; color: #a9c8e6; font-size: 13px; line-height: 1.6; }
+  .panel { width: 100%; max-width: 330px; display: flex; flex-direction: column; gap: 10px; }
+  label { font-size: 12px; color: #9fc3e8; text-align: left; margin-bottom: -6px; }
+  input {
+    width: 100%; padding: 13px 14px; font-size: 17px; border-radius: 12px;
+    border: 1.5px solid rgba(120,200,255,.35); background: rgba(10,28,51,.9); color: #fff;
+    outline: none; text-align: center;
+  }
+  input:focus { border-color: #38e1ff; }
+  #codeInput { text-transform: uppercase; letter-spacing: .35em; font-weight: 700; font-size: 20px; }
+  button {
+    width: 100%; padding: 14px; font-size: 16px; font-weight: 700; border: 0; border-radius: 12px;
+    cursor: pointer; color: #04222e; background: linear-gradient(180deg, #5eeaff, #17b6dd);
+    box-shadow: 0 6px 18px rgba(23,182,221,.35);
+  }
+  button:active { transform: translateY(1px); }
+  button:disabled { opacity: .45; box-shadow: none; }
+  button.ghost { background: rgba(120,200,255,.12); color: #cfe6ff; box-shadow: inset 0 0 0 1.5px rgba(120,200,255,.4); }
+  button.pink { background: linear-gradient(180deg, #ff8fab, #f43f63); color: #fff; box-shadow: 0 6px 18px rgba(244,63,99,.35); }
+  .row { display: flex; gap: 8px; width: 100%; }
+  .row button { flex: 1; }
+  .seg { display: flex; gap: 6px; }
+  .seg button { padding: 9px 0; font-size: 14px; background: rgba(120,200,255,.1); color: #9fc3e8; box-shadow: inset 0 0 0 1.5px rgba(120,200,255,.3); }
+  .seg button.on { background: #17b6dd; color: #04222e; box-shadow: none; }
+  .divider { display: flex; align-items: center; gap: 10px; color: #6f93b5; font-size: 12px; margin: 2px 0; }
+  .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: rgba(120,200,255,.25); }
+  #roomCode { font-size: 44px; font-weight: 800; letter-spacing: .28em; margin-left: .28em; color: #38e1ff; font-variant-numeric: tabular-nums; }
+  .err { color: #ff8fab; font-size: 13px; min-height: 1.2em; margin: 0; }
+  #bar {
+    width: min(100%, 480px);
+    display: flex; gap: 8px; padding: 10px 0 12px;
+  }
+  #bar button { padding: 11px; font-size: 14px; }
+  #bar[hidden] { display: none; }
+  .hint { font-size: 12px; color: #7fa6c9; padding-bottom: 10px; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <div class="scorebox opp"><div class="who" id="oppName">あいて</div><div class="num" id="oppScore">0</div></div>
+  <div id="status">ルームを作るか、招待コードで参加してね<span id="ping"></span></div>
+  <div class="scorebox me"><div class="who" id="myNameLabel">あなた</div><div class="num" id="myScore">0</div></div>
+</header>
+
+<div id="stage">
+  <canvas id="game" width="420" height="720"></canvas>
+
+  <div class="overlay" id="menu">
+    <h1>エア<span class="accent">ホッケー</span>対戦</h1>
+    <p class="sub">スマホ同士で通信対戦。<br>ルームを作って招待コードを相手に送ってね。</p>
+    <div class="panel">
+      <label for="nameInput">名前</label>
+      <input id="nameInput" maxlength="10" placeholder="あなた" autocomplete="off">
+      <label>勝利点</label>
+      <div class="seg" id="targetSeg">
+        <button data-v="3">3点</button><button data-v="5" class="on">5点</button><button data-v="7">7点</button>
+      </div>
+      <button id="createBtn">ルームを作る</button>
+      <div class="divider">または</div>
+      <input id="codeInput" maxlength="6" placeholder="招待コード" autocomplete="off" autocapitalize="characters">
+      <button id="joinBtn" class="pink">コードで参加する</button>
+      <div class="divider">ひとりで練習</div>
+      <div class="seg" id="cpuSeg">
+        <button data-v="0">よわい</button><button data-v="1" class="on">ふつう</button><button data-v="2">つよい</button>
+      </div>
+      <button id="cpuBtn" class="ghost">CPUと対戦</button>
+      <p class="err" id="menuErr"></p>
+    </div>
+  </div>
+
+  <div class="overlay" id="waiting" hidden>
+    <p class="sub">招待コード</p>
+    <div id="roomCode">------</div>
+    <p class="sub">相手にこのページのリンクとコードを送ってね。<br>相手が参加すると自動で始まるよ。</p>
+    <div class="panel">
+      <button id="shareBtn">リンクとコードを送る</button>
+      <button id="copyBtn" class="ghost">コードをコピー</button>
+      <button id="cancelWaitBtn" class="ghost">やめる</button>
+      <p class="err" id="waitErr"></p>
+    </div>
+  </div>
+
+  <div class="overlay" id="result" hidden>
+    <h1 id="resultTitle">勝ち！</h1>
+    <p class="sub" id="resultSub"></p>
+    <div class="panel">
+      <button id="rematchBtn">もう一回</button>
+      <button id="backBtn" class="ghost">メニューに戻る</button>
+    </div>
+  </div>
+</div>
+
+<div id="bar" hidden>
+  <button id="leaveBtn" class="ghost">退出</button>
+  <button id="soundBtn" class="ghost">音: ON</button>
+</div>
+<div class="hint" id="hint" hidden>指でマレットを動かしてパックを弾いてね（自分の陣地だけ動けるよ）</div>
+
+<script>
+"use strict";
+/* ===== 定数 ===== */
+const W = 420, H = 720, GOAL_W = 150, MALLET_R = 34, PUCK_R = 18;
+const CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+const PEER_PREFIX = "moko-airhockey-";
+const $ = id => document.getElementById(id);
+const canvas = $("game"), ctx = canvas.getContext("2d");
+
+/* ===== 状態 =====
+   座標は「ホストが下、ゲスト/CPUが上」の共通座標で持つ。
+   ゲスト画面では180度回転して表示し、自分の陣地を下にする。 */
+let mode = "menu";           // menu | waiting | joining | online | cpu
+let role = null;             // host | guest | cpu
+let target = 5, cpuLevel = 1;
+let myName = "あなた", oppName = "あいて";
+let phase = "idle";          // idle | countdown | play | goal | over
+let phaseUntil = 0, countdownStep = 0;
+let score = { host: 0, guest: 0 };
+let puck = { x: W/2, y: H/2, vx: 0, vy: 0 };
+let hostMallet  = { x: W/2, y: H - 110, vx: 0, vy: 0 };
+let guestMallet = { x: W/2, y: 110, vx: 0, vy: 0 };
+let myTarget = null;         // 自分マレットの目標位置（共通座標）
+let snapshots = [];          // ゲスト用スナップショット履歴
+let goalFlash = 0, lastGoalMine = false;
+let soundOn = true, audioCtx = null, lastHitSound = 0, lastVibrate = 0;
+
+/* ===== 通信 ===== */
+let peer = null, conn = null, roomCode = "", joinTimer = null, pingTimer = null, lastPingAt = 0;
+
+function myMallet()  { return role === "guest" ? guestMallet : hostMallet; }
+function oppMallet() { return role === "guest" ? hostMallet : guestMallet; }
+function isAuthority() { return role === "host" || role === "cpu"; }
+function setStatus(t) { $("status").firstChild.textContent = t; }
+function setErr(t) { $("menuErr").textContent = t || ""; }
+
+function beep(freq, dur, vol) {
+  if (!soundOn) return;
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = "sine"; o.frequency.value = freq;
+    g.gain.setValueAtTime(vol || .12, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(.001, audioCtx.currentTime + dur);
+    o.connect(g).connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime + dur);
+  } catch (e) {}
+}
+function hitSound(strong) {
+  const now = performance.now();
+  if (now - lastHitSound < 60) return;
+  lastHitSound = now;
+  beep(strong ? 880 : 520, .07, strong ? .16 : .08);
+  if (strong && navigator.vibrate && now - lastVibrate > 150) { navigator.vibrate(18); lastVibrate = now; }
+}
+
+/* ===== 画面切り替え ===== */
+function show(id) {
+  for (const o of ["menu", "waiting", "result"]) $(o).hidden = o !== id;
+  const inGame = !id;
+  $("bar").hidden = !inGame;
+  $("hint").hidden = !inGame;
+}
+function updateScoreboard() {
+  const mine = role === "guest" ? score.guest : score.host;
+  const opp  = role === "guest" ? score.host : score.guest;
+  $("myScore").textContent = mine;
+  $("oppScore").textContent = opp;
+  $("myNameLabel").textContent = myName;
+  $("oppName").textContent = oppName;
+}
+
+/* ===== 試合進行（ホスト/CPU側が判定） ===== */
+function resetPositions(serveToGuest) {
+  puck = { x: W/2, y: H/2 + (serveToGuest ? -70 : 70), vx: 0, vy: 0 };
+  hostMallet  = { x: W/2, y: H - 110, vx: 0, vy: 0 };
+  guestMallet = { x: W/2, y: 110, vx: 0, vy: 0 };
+  myTarget = null;
+}
+function startMatch() {
+  score = { host: 0, guest: 0 };
+  resetPositions(Math.random() < .5);
+  phase = "countdown"; countdownStep = 3;
+  phaseUntil = performance.now() + 1800;
+  updateScoreboard();
+  show(null);
+  setStatus(target + "点先取！");
+  sendState(true);
+}
+function onGoal(hostScored) {
+  if (hostScored) score.host++; else score.guest++;
+  updateScoreboard();
+  goalFlash = performance.now() + 900;
+  lastGoalMine = (role === "guest") !== hostScored;
+  beep(lastGoalMine ? 1046 : 330, .35, .18);
+  if (navigator.vibrate) navigator.vibrate(lastGoalMine ? [40, 40, 80] : 120);
+  const winner = score.host >= target ? "host" : score.guest >= target ? "guest" : null;
+  if (winner) {
+    phase = "over";
+    sendState(true);
+    showResult(winner);
+    return;
+  }
+  phase = "goal";
+  phaseUntil = performance.now() + 1100;
+  resetPositions(hostScored); // 取られた側にサーブ
+  sendState(true);
+}
+function showResult(winner) {
+  const iWon = (role === "guest") === (winner === "guest");
+  $("resultTitle").textContent = iWon ? "勝ち！🎉" : "負け…";
+  const mine = role === "guest" ? score.guest : score.host;
+  const opp  = role === "guest" ? score.host : score.guest;
+  $("resultSub").textContent = mine + " - " + opp + (mode === "cpu" ? "" : "（相手が「もう一回」を押しても再戦できるよ）");
+  show("result");
+  setStatus(iWon ? "勝ち！" : "負け…");
+}
+
+/* ===== 物理演算 ===== */
+function clampMallet(m, isGuestSide) {
+  m.x = Math.max(MALLET_R, Math.min(W - MALLET_R, m.x));
+  m.y = isGuestSide
+    ? Math.max(MALLET_R, Math.min(H/2 - MALLET_R * .4, m.y))
+    : Math.max(H/2 + MALLET_R * .4, Math.min(H - MALLET_R, m.y));
+}
+function moveMalletToward(m, tx, ty, dt, maxSpeed) {
+  const dx = tx - m.x, dy = ty - m.y;
+  const dist = Math.hypot(dx, dy), maxStep = maxSpeed * dt;
+  let nx = m.x, ny = m.y;
+  if (dist > .01) {
+    const step = Math.min(dist, maxStep);
+    nx += dx / dist * step; ny += dy / dist * step;
+  }
+  m.vx = dt > 0 ? (nx - m.x) / dt : 0;
+  m.vy = dt > 0 ? (ny - m.y) / dt : 0;
+  m.x = nx; m.y = ny;
+}
+function collideMallet(m) {
+  const dx = puck.x - m.x, dy = puck.y - m.y;
+  const dist = Math.hypot(dx, dy), minDist = MALLET_R + PUCK_R;
+  if (dist >= minDist || dist === 0) return;
+  const nx = dx / dist, ny = dy / dist;
+  puck.x = m.x + nx * minDist;
+  puck.y = m.y + ny * minDist;
+  const relVx = puck.vx - m.vx, relVy = puck.vy - m.vy;
+  const relN = relVx * nx + relVy * ny;
+  if (relN < 0) {
+    puck.vx -= 1.92 * relN * nx;
+    puck.vy -= 1.92 * relN * ny;
+  }
+  puck.vx += m.vx * .35;
+  puck.vy += m.vy * .35;
+  let sp = Math.hypot(puck.vx, puck.vy);
+  const malletSp = Math.hypot(m.vx, m.vy);
+  if (sp < 300 && malletSp > 120) { puck.vx = nx * 340 + m.vx * .3; puck.vy = ny * 340 + m.vy * .3; sp = Math.hypot(puck.vx, puck.vy); }
+  if (sp > 1500) { puck.vx *= 1500 / sp; puck.vy *= 1500 / sp; }
+  hitSound(malletSp > 500 || sp > 700);
+}
+function stepPhysics(dt) {
+  const sub = 4, sdt = dt / sub;
+  for (let i = 0; i < sub; i++) {
+    puck.x += puck.vx * sdt;
+    puck.y += puck.vy * sdt;
+    const damp = Math.exp(-.10 * sdt);
+    puck.vx *= damp; puck.vy *= damp;
+    // 左右の壁
+    if (puck.x < PUCK_R) { puck.x = PUCK_R; puck.vx = Math.abs(puck.vx) * .92; hitSound(false); }
+    if (puck.x > W - PUCK_R) { puck.x = W - PUCK_R; puck.vx = -Math.abs(puck.vx) * .92; hitSound(false); }
+    // ゴールポスト
+    for (const py of [0, H]) for (const px of [W/2 - GOAL_W/2, W/2 + GOAL_W/2]) {
+      const dx = puck.x - px, dy = puck.y - py, d = Math.hypot(dx, dy);
+      if (d < PUCK_R + 6 && d > 0) {
+        const nx = dx / d, ny = dy / d;
+        puck.x = px + nx * (PUCK_R + 6); puck.y = py + ny * (PUCK_R + 6);
+        const vn = puck.vx * nx + puck.vy * ny;
+        if (vn < 0) { puck.vx -= 1.9 * vn * nx; puck.vy -= 1.9 * vn * ny; }
+      }
+    }
+    // 上下（ゴール判定）
+    const inGoal = Math.abs(puck.x - W/2) < GOAL_W/2 - 4;
+    if (puck.y < PUCK_R) {
+      if (inGoal && puck.y < -PUCK_R * .4) { onGoal(true); return; }
+      if (!inGoal) { puck.y = PUCK_R; puck.vy = Math.abs(puck.vy) * .92; hitSound(false); }
+    }
+    if (puck.y > H - PUCK_R) {
+      if (inGoal && puck.y > H + PUCK_R * .4) { onGoal(false); return; }
+      if (!inGoal) { puck.y = H - PUCK_R; puck.vy = -Math.abs(puck.vy) * .92; hitSound(false); }
+    }
+    collideMallet(hostMallet);
+    collideMallet(guestMallet);
+  }
+}
+function cpuThink(dt) {
+  const speeds = [430, 640, 880], errors = [46, 24, 8];
+  let tx = W/2, ty = 105;
+  const puckComing = puck.y < H * .58 || puck.vy < -60;
+  if (phase === "play" && puckComing) {
+    // パックの少し先を狙い、ゴール方向（下）へ弾く位置取り
+    const lead = cpuLevel === 2 ? .16 : .07;
+    tx = puck.x + puck.vx * lead + Math.sin(performance.now() / 700) * errors[cpuLevel] * .4;
+    ty = puck.y - MALLET_R * .55;
+    if (puck.y < 120) ty = puck.y + 10; // ゴール前では前に出て守る
+  }
+  moveMalletToward(guestMallet, tx, ty, dt, speeds[cpuLevel]);
+  clampMallet(guestMallet, true);
+}
+
+/* ===== 描画 ===== */
+function view(p) { return role === "guest" ? { x: W - p.x, y: H - p.y } : { x: p.x, y: p.y }; }
+function drawMallet(m, color, dark) {
+  const p = view(m);
+  ctx.beginPath(); ctx.arc(p.x, p.y, MALLET_R, 0, Math.PI * 2);
+  ctx.fillStyle = color; ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.stroke();
+  ctx.beginPath(); ctx.arc(p.x, p.y, MALLET_R * .48, 0, Math.PI * 2);
+  ctx.fillStyle = dark; ctx.fill();
+  ctx.beginPath(); ctx.arc(p.x, p.y, MALLET_R * .2, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(255,255,255,.9)"; ctx.fill();
+}
+function draw() {
+  // コート
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, "#122c4e"); g.addColorStop(.5, "#0d2240"); g.addColorStop(1, "#122c4e");
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = "rgba(140,210,255,.5)"; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(0, H/2); ctx.lineTo(W, H/2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(W/2, H/2, 72, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(W/2, H/2, 5, 0, Math.PI * 2); ctx.fillStyle = "rgba(140,210,255,.7)"; ctx.fill();
+  // ゴールエリア
+  for (const top of [true, false]) {
+    const y = top ? 0 : H;
+    ctx.beginPath(); ctx.arc(W/2, y, 86, top ? 0 : Math.PI, top ? Math.PI : Math.PI * 2);
+    ctx.strokeStyle = top ? "rgba(255,93,126,.65)" : "rgba(56,225,255,.65)"; ctx.stroke();
+    ctx.fillStyle = top ? "#ff5d7e" : "#38e1ff";
+    ctx.fillRect(W/2 - GOAL_W/2, top ? 0 : H - 7, GOAL_W, 7);
+    ctx.fillStyle = "#fff";
+    for (const px of [W/2 - GOAL_W/2, W/2 + GOAL_W/2]) { ctx.beginPath(); ctx.arc(px, y, 6, 0, Math.PI * 2); ctx.fill(); }
+  }
+  // 壁
+  ctx.strokeStyle = "rgba(190,230,255,.9)"; ctx.lineWidth = 5;
+  ctx.strokeRect(2.5, 2.5, W - 5, H - 5);
+  // パック
+  const pp = view(puck);
+  ctx.beginPath(); ctx.arc(pp.x, pp.y + 3, PUCK_R, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fill();
+  ctx.beginPath(); ctx.arc(pp.x, pp.y, PUCK_R, 0, Math.PI * 2);
+  const pg = ctx.createRadialGradient(pp.x - 6, pp.y - 6, 3, pp.x, pp.y, PUCK_R);
+  pg.addColorStop(0, "#ffffff"); pg.addColorStop(1, "#b9d4ea");
+  ctx.fillStyle = pg; ctx.fill();
+  ctx.lineWidth = 2.5; ctx.strokeStyle = "#5b7d99"; ctx.stroke();
+  // マレット（相手→自分）
+  drawMallet(oppMallet(), "#ff5d7e", "#c22547");
+  drawMallet(myMallet(), "#22c8ee", "#0d7ea3");
+  // ゴール演出
+  const now = performance.now();
+  if (now < goalFlash) {
+    ctx.fillStyle = lastGoalMine ? "rgba(56,225,255,.16)" : "rgba(255,93,126,.16)";
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#fff"; ctx.font = "800 54px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText(lastGoalMine ? "GOAL!" : "失点…", W/2, H/2 - 90);
+  }
+  if (phase === "countdown") {
+    const remain = Math.max(0, phaseUntil - now);
+    const n = Math.ceil(remain / 600);
+    ctx.fillStyle = "rgba(255,255,255,.95)"; ctx.font = "800 92px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText(String(Math.min(3, Math.max(1, n))), W/2, H/2 + 32);
+  }
+}
+
+/* ===== メインループ ===== */
+let lastFrame = performance.now(), lastSend = 0;
+function loop(now) {
+  requestAnimationFrame(loop);
+  const dt = Math.min(.033, (now - lastFrame) / 1000);
+  lastFrame = now;
+  if (mode === "online" || mode === "cpu") {
+    // 自分マレット
+    if (myTarget && phase !== "over") {
+      moveMalletToward(myMallet(), myTarget.x, myTarget.y, dt, 2800);
+      clampMallet(myMallet(), role === "guest");
+    }
+    if (isAuthority()) {
+      if (mode === "cpu") cpuThink(dt);
+      if (phase === "countdown" && now >= phaseUntil) { phase = "play"; sendState(true); }
+      else if (phase === "goal" && now >= phaseUntil) {
+        phase = "countdown"; phaseUntil = now + 900; sendState(true);
+      } else if (phase === "play") stepPhysics(dt);
+      if (mode === "online" && now - lastSend > 33) { sendState(false); lastSend = now; }
+    } else {
+      // ゲスト：スナップショット補間（80ms遅延再生）
+      applySnapshot(now - 80);
+      if (now - lastSend > 33) { sendMallet(); lastSend = now; }
+    }
+  }
+  draw();
+}
+requestAnimationFrame(loop);
+
+/* ===== 同期メッセージ ===== */
+function sendState(force) {
+  if (mode !== "online" || role !== "host" || !conn || !conn.open) return;
+  conn.send({
+    t: "state", puck, host: hostMallet, guest: guestMallet,
+    score, phase, phaseIn: Math.max(0, phaseUntil - performance.now()),
+    target, sentAt: Date.now()
+  });
+}
+function sendMallet() {
+  if (!conn || !conn.open) return;
+  const m = guestMallet;
+  conn.send({ t: "mallet", x: m.x, y: m.y, vx: m.vx, vy: m.vy });
+}
+function applySnapshot(renderAt) {
+  if (!snapshots.length) return;
+  while (snapshots.length > 2 && snapshots[1].at <= renderAt) snapshots.shift();
+  const a = snapshots[0], b = snapshots[1];
+  if (!b || b.at <= a.at) { setFromSnapshot(a); return; }
+  const k = Math.max(0, Math.min(1, (renderAt - a.at) / (b.at - a.at)));
+  puck.x = a.puck.x + (b.puck.x - a.puck.x) * k;
+  puck.y = a.puck.y + (b.puck.y - a.puck.y) * k;
+  hostMallet.x = a.host.x + (b.host.x - a.host.x) * k;
+  hostMallet.y = a.host.y + (b.host.y - a.host.y) * k;
+}
+function setFromSnapshot(s) {
+  puck.x = s.puck.x; puck.y = s.puck.y;
+  hostMallet.x = s.host.x; hostMallet.y = s.host.y;
+}
+function onGuestState(msg) {
+  const now = performance.now();
+  snapshots.push({ at: now, puck: msg.puck, host: msg.host });
+  if (snapshots.length > 12) snapshots.shift();
+  const guestScored = msg.score.guest > score.guest;
+  const hostScored = msg.score.host > score.host;
+  score = msg.score; target = msg.target;
+  if (guestScored || hostScored) {
+    snapshots = [{ at: now, puck: msg.puck, host: msg.host }];
+    puck.x = msg.puck.x; puck.y = msg.puck.y;
+    updateScoreboard();
+    goalFlash = now + 900;
+    lastGoalMine = guestScored; // ゲスト視点：自分の得点ならGOAL
+    beep(lastGoalMine ? 1046 : 330, .35, .18);
+    if (navigator.vibrate) navigator.vibrate(lastGoalMine ? [40, 40, 80] : 120);
+  }
+  if (msg.phase !== phase) {
+    phase = msg.phase;
+    phaseUntil = now + (msg.phaseIn || 0);
+
+    if (phase === "over") {
+      const winner = score.host >= target ? "host" : "guest";
+      showResult(winner);
+    }
+    if (phase === "countdown") show(null);
+  } else if (phase === "countdown" || phase === "goal") {
+    phaseUntil = now + (msg.phaseIn || 0);
+  }
+}
+
+/* ===== 接続まわり ===== */
+function makeCode() {
+  let c = "";
+  for (let i = 0; i < 6; i++) c += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+  return c;
+}
+function destroyPeer() {
+  clearTimeout(joinTimer); clearInterval(pingTimer);
+  if (conn) { try { conn.close(); } catch (e) {} conn = null; }
+  if (peer) { try { peer.destroy(); } catch (e) {} peer = null; }
+  $("ping").textContent = "";
+}
+function backToMenu(msg) {
+  destroyPeer();
+  mode = "menu"; role = null; phase = "idle";
+  score = { host: 0, guest: 0 };
+  resetPositions(false);
+  oppName = "あいて";
+  $("joinBtn").disabled = false;
+  updateScoreboard();
+  show("menu");
+  setStatus("ルームを作るか、招待コードで参加してね");
+  setErr(msg || "");
+}
+function wireConn(c) {
+  conn = c;
+  c.on("data", msg => {
+    if (!msg || typeof msg !== "object") return;
+    if (role === "host") {
+      if (msg.t === "hello") {
+        oppName = String(msg.name || "あいて").slice(0, 10);
+        mode = "online";
+        updateScoreboard();
+        c.send({ t: "start", target, hostName: myName });
+        startMatch();
+        startPing();
+      } else if (msg.t === "mallet") {
+        guestMallet.x = msg.x; guestMallet.y = msg.y;
+        guestMallet.vx = msg.vx || 0; guestMallet.vy = msg.vy || 0;
+        clampMallet(guestMallet, true);
+      } else if (msg.t === "rematch") {
+        if (phase === "over") startMatch();
+      } else if (msg.t === "ping") {
+        c.send({ t: "pong", at: msg.at });
+      } else if (msg.t === "leave") {
+        backToMenu("相手が退出したよ");
+      }
+    } else if (role === "guest") {
+      if (msg.t === "start") {
+        clearTimeout(joinTimer);
+        target = msg.target; oppName = String(msg.hostName || "あいて").slice(0, 10);
+        mode = "online";
+        score = { host: 0, guest: 0 };
+        resetPositions(false);
+        snapshots = [];
+        updateScoreboard();
+        show(null);
+        setStatus(target + "点先取！");
+        startPing();
+      } else if (msg.t === "state") {
+        onGuestState(msg);
+      } else if (msg.t === "pong") {
+        $("ping").textContent = "通信 " + Math.max(1, Math.round(performance.now() - msg.at)) + "ms";
+      } else if (msg.t === "leave") {
+        backToMenu("相手が退出したよ");
+      } else if (msg.t === "full") {
+        backToMenu("そのルームはもう対戦中だよ");
+      }
+    }
+  });
+  c.on("close", () => {
+    if (mode === "online" || mode === "joining") backToMenu("接続が切れたよ。もう一度試してね");
+  });
+  c.on("error", () => {
+    if (mode === "joining") backToMenu("接続できなかったよ。コードを確認してね");
+  });
+}
+function startPing() {
+  clearInterval(pingTimer);
+  if (role !== "guest") return;
+  pingTimer = setInterval(() => {
+    if (conn && conn.open) conn.send({ t: "ping", at: performance.now() });
+  }, 2000);
+}
+function newPeer(id) {
+  const p = id ? new Peer(id, { debug: 0 }) : new Peer({ debug: 0 });
+  p.on("disconnected", () => { try { p.reconnect(); } catch (e) {} });
+  return p;
+}
+
+function createRoom(attempt) {
+  attempt = attempt || 0;
+  setErr("");
+  roomCode = makeCode();
+  mode = "waiting"; role = "host";
+  $("roomCode").textContent = roomCode;
+  $("waitErr").textContent = "ルームを作成中…";
+  show("waiting");
+  setStatus("相手の参加を待ってるよ");
+  peer = newPeer(PEER_PREFIX + roomCode.toLowerCase());
+  peer.on("open", () => { $("waitErr").textContent = ""; });
+  peer.on("connection", c => {
+    if (conn && conn.open) {
+      c.on("open", () => { c.send({ t: "full" }); setTimeout(() => c.close(), 300); });
+      return;
+    }
+    wireConn(c);
+  });
+  peer.on("error", err => {
+    if (err.type === "unavailable-id" && attempt < 5) {
+      destroyPeer();
+      createRoom(attempt + 1);
+    } else if (mode === "waiting") {
+      backToMenu("ルームを作れなかったよ。通信環境を確認してね");
+    }
+  });
+}
+function joinRoom() {
+  const code = $("codeInput").value.trim().toUpperCase();
+  if (code.length !== 6) { setErr("招待コードは6文字だよ"); return; }
+  setErr("");
+  mode = "joining"; role = "guest"; roomCode = code;
+  setStatus("接続中…");
+  $("joinBtn").disabled = true;
+  peer = newPeer(null);
+  peer.on("open", () => {
+    const c = peer.connect(PEER_PREFIX + code.toLowerCase(), { reliable: true });
+    wireConn(c);
+    c.on("open", () => c.send({ t: "hello", name: myName }));
+  });
+  peer.on("error", err => {
+    if (mode !== "joining") return;
+    $("joinBtn").disabled = false;
+    backToMenu(err.type === "peer-unavailable"
+      ? "そのコードのルームが見つからないよ。相手が待機中か確認してね"
+      : "接続できなかったよ。もう一度試してね");
+  });
+  joinTimer = setTimeout(() => {
+    if (mode === "joining") {
+      $("joinBtn").disabled = false;
+      backToMenu("接続できなかったよ。回線を変えるか、もう一度試してね");
+    }
+  }, 15000);
+}
+
+/* ===== 入力 ===== */
+let pointerId = null;
+function pointerToCanonical(e) {
+  const r = canvas.getBoundingClientRect();
+  let vx = (e.clientX - r.left) / r.width * W;
+  let vy = (e.clientY - r.top) / r.height * H;
+  vy -= 30; // 指でマレットが隠れないよう少し上にずらす
+  return role === "guest" ? { x: W - vx, y: H - vy } : { x: vx, y: vy };
+}
+canvas.addEventListener("pointerdown", e => {
+  if (mode !== "online" && mode !== "cpu") return;
+  pointerId = e.pointerId;
+  canvas.setPointerCapture(e.pointerId);
+  myTarget = pointerToCanonical(e);
+  beep(0, 0, 0); // AudioContext 解錠
+  e.preventDefault();
+});
+canvas.addEventListener("pointermove", e => {
+  if (e.pointerId !== pointerId) return;
+  myTarget = pointerToCanonical(e);
+  e.preventDefault();
+});
+for (const ev of ["pointerup", "pointercancel"]) {
+  canvas.addEventListener(ev, e => { if (e.pointerId === pointerId) pointerId = null; });
+}
+
+/* ===== UIイベント ===== */
+function segWire(id, fn) {
+  $(id).addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    for (const x of $(id).children) x.classList.toggle("on", x === b);
+    fn(Number(b.dataset.v));
+  });
+}
+segWire("targetSeg", v => target = v);
+segWire("cpuSeg", v => cpuLevel = v);
+
+function readName() {
+  myName = $("nameInput").value.trim().slice(0, 10) || "あなた";
+  try { localStorage.setItem("ah-name", myName); } catch (e) {}
+  updateScoreboard();
+}
+$("createBtn").addEventListener("click", () => { readName(); createRoom(0); });
+$("joinBtn").addEventListener("click", () => { readName(); joinRoom(); });
+$("cpuBtn").addEventListener("click", () => {
+  readName();
+  destroyPeer();
+  mode = "cpu"; role = "cpu";
+  oppName = "CPU（" + ["よわい", "ふつう", "つよい"][cpuLevel] + "）";
+  updateScoreboard();
+  startMatch();
+});
+$("cancelWaitBtn").addEventListener("click", () => backToMenu(""));
+$("leaveBtn").addEventListener("click", () => {
+  if (conn && conn.open) conn.send({ t: "leave" });
+  backToMenu("");
+});
+$("backBtn").addEventListener("click", () => {
+  if (conn && conn.open) conn.send({ t: "leave" });
+  backToMenu("");
+});
+$("rematchBtn").addEventListener("click", () => {
+  if (mode === "cpu" || role === "host") startMatch();
+  else if (conn && conn.open) { conn.send({ t: "rematch" }); setStatus("再戦をお願いしたよ…"); }
+});
+$("soundBtn").addEventListener("click", () => {
+  soundOn = !soundOn;
+  $("soundBtn").textContent = "音: " + (soundOn ? "ON" : "OFF");
+});
+$("copyBtn").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(roomCode); $("copyBtn").textContent = "コピーした！"; }
+  catch (e) { $("waitErr").textContent = "コピーできなかった。コードを長押しでコピーしてね"; }
+  setTimeout(() => $("copyBtn").textContent = "コードをコピー", 1600);
+});
+$("shareBtn").addEventListener("click", async () => {
+  const url = location.origin + location.pathname + "?room=" + roomCode;
+  const text = "エアホッケーで対戦しよう！招待コード: " + roomCode;
+  if (navigator.share) {
+    try { await navigator.share({ title: "エアホッケー対戦", text, url }); } catch (e) {}
+  } else {
+    try {
+      await navigator.clipboard.writeText(text + "\n" + url);
+      $("shareBtn").textContent = "リンクをコピーした！";
+      setTimeout(() => $("shareBtn").textContent = "リンクとコードを送る", 1600);
+    } catch (e) { $("waitErr").textContent = url; }
+  }
+});
+$("codeInput").addEventListener("input", e => {
+  e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+});
+
+/* ===== 初期化 ===== */
+try {
+  const saved = localStorage.getItem("ah-name");
+  if (saved) $("nameInput").value = saved;
+} catch (e) {}
+const roomParam = new URLSearchParams(location.search).get("room");
+if (roomParam) {
+  $("codeInput").value = roomParam.toUpperCase().slice(0, 6);
+  setStatus("招待コードが入ってるよ。「コードで参加する」を押してね");
+}
+if (typeof Peer === "undefined") {
+  setErr("通信ライブラリを読み込めなかったよ。ページを再読み込みしてね");
+  $("createBtn").disabled = true;
+  $("joinBtn").disabled = true;
+}
+updateScoreboard();
+show("menu");
+</script>
+</body>
+</html>
