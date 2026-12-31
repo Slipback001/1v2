@@ -1,0 +1,942 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#07111f">
+<meta property="og:title" content="押し出し相撲">
+<meta property="og:description" content="ルームを作って招待コードを送るだけ。スマホ同士で通信対戦できる押し出し相撲。">
+<title>押し出し相撲</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js"></script>
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; height: 100%; overscroll-behavior: none; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    background: radial-gradient(120% 90% at 50% 0%, #12315c 0%, #07111f 55%, #040a14 100%);
+    color: #eef6ff;
+    display: flex; flex-direction: column; align-items: center;
+    min-height: 100dvh;
+    padding: env(safe-area-inset-top) 10px env(safe-area-inset-bottom);
+    user-select: none; -webkit-user-select: none;
+  }
+  header {
+    width: min(100%, 480px);
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 2px 8px; gap: 8px;
+  }
+  .scorebox { text-align: center; min-width: 86px; }
+  .scorebox .who { font-size: 12px; color: #9fc3e8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
+  .scorebox .num { font-size: 34px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+  .scorebox.me .num { color: #38e1ff; }
+  .scorebox.opp .num { color: #ff5d7e; }
+  #status { flex: 1; text-align: center; font-size: 13px; color: #cfe6ff; line-height: 1.35; }
+  #ping { display: block; font-size: 11px; color: #7fa6c9; }
+  #stage {
+    position: relative;
+    width: min(100%, 480px, calc((100dvh - 150px) * 0.65625));
+    aspect-ratio: 420 / 640;
+  }
+  canvas {
+    width: 100%; height: 100%; display: block;
+    border-radius: 18px;
+    box-shadow: 0 18px 50px rgba(0,0,0,.55), 0 0 0 2px rgba(120,200,255,.25);
+    touch-action: none;
+    background: #0a1c33;
+  }
+  .overlay {
+    position: absolute; inset: 0; border-radius: 18px;
+    background: rgba(4, 12, 24, .82);
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 22px; text-align: center; gap: 12px; z-index: 5;
+  }
+  .overlay[hidden] { display: none; }
+  h1 { margin: 0; font-size: 30px; letter-spacing: .04em; }
+  h1 .accent { color: #38e1ff; }
+  .sub { margin: 0; color: #a9c8e6; font-size: 13px; line-height: 1.6; }
+  .panel { width: 100%; max-width: 330px; display: flex; flex-direction: column; gap: 10px; }
+  label { font-size: 12px; color: #9fc3e8; text-align: left; margin-bottom: -6px; }
+  input {
+    width: 100%; padding: 13px 14px; font-size: 17px; border-radius: 12px;
+    border: 1.5px solid rgba(120,200,255,.35); background: rgba(10,28,51,.9); color: #fff;
+    outline: none; text-align: center;
+  }
+  input:focus { border-color: #38e1ff; }
+  #codeInput { text-transform: uppercase; letter-spacing: .35em; font-weight: 700; font-size: 20px; }
+  button {
+    width: 100%; padding: 14px; font-size: 16px; font-weight: 700; border: 0; border-radius: 12px;
+    cursor: pointer; color: #04222e; background: linear-gradient(180deg, #5eeaff, #17b6dd);
+    box-shadow: 0 6px 18px rgba(23,182,221,.35);
+  }
+  button:active { transform: translateY(1px); }
+  button:disabled { opacity: .45; box-shadow: none; }
+  button.ghost { background: rgba(120,200,255,.12); color: #cfe6ff; box-shadow: inset 0 0 0 1.5px rgba(120,200,255,.4); }
+  button.pink { background: linear-gradient(180deg, #ff8fab, #f43f63); color: #fff; box-shadow: 0 6px 18px rgba(244,63,99,.35); }
+  .row { display: flex; gap: 8px; width: 100%; }
+  .row button { flex: 1; }
+  .seg { display: flex; gap: 6px; }
+  .seg button { padding: 9px 0; font-size: 14px; background: rgba(120,200,255,.1); color: #9fc3e8; box-shadow: inset 0 0 0 1.5px rgba(120,200,255,.3); }
+  .seg button.on { background: #17b6dd; color: #04222e; box-shadow: none; }
+  .divider { display: flex; align-items: center; gap: 10px; color: #6f93b5; font-size: 12px; margin: 2px 0; }
+  .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: rgba(120,200,255,.25); }
+  #roomCode { font-size: 44px; font-weight: 800; letter-spacing: .28em; margin-left: .28em; color: #38e1ff; font-variant-numeric: tabular-nums; }
+  .err { color: #ff8fab; font-size: 13px; min-height: 1.2em; margin: 0; }
+  #bar {
+    width: min(100%, 480px);
+    display: flex; gap: 8px; padding: 10px 0 12px;
+  }
+  #bar button { padding: 11px; font-size: 14px; }
+  #bar[hidden] { display: none; }
+  .hint { font-size: 12px; color: #7fa6c9; padding-bottom: 10px; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <div class="scorebox opp"><div class="who" id="oppName">あいて</div><div class="num" id="oppScore">0</div></div>
+  <div id="status">ルームを作るか、招待コードで参加してね<span id="ping"></span></div>
+  <div class="scorebox me"><div class="who" id="myNameLabel">あなた</div><div class="num" id="myScore">0</div></div>
+</header>
+
+<div id="stage">
+  <canvas id="game" width="420" height="640"></canvas>
+
+  <div class="overlay" id="menu">
+    <h1>押し出し<span class="accent">相撲</span></h1>
+    <p class="sub">土俵から相手を押し出したら勝ち。<br>ルームを作って招待コードを相手に送ってね。</p>
+    <div class="panel">
+      <label for="nameInput">名前</label>
+      <input id="nameInput" maxlength="10" placeholder="あなた" autocomplete="off">
+      <label>先取本数</label>
+      <div class="seg" id="targetSeg">
+        <button data-v="2">2本</button><button data-v="3" class="on">3本</button><button data-v="5">5本</button>
+      </div>
+      <button id="createBtn">ルームを作る</button>
+      <div class="divider">または</div>
+      <input id="codeInput" maxlength="6" placeholder="招待コード" autocomplete="off" autocapitalize="characters">
+      <button id="joinBtn" class="pink">コードで参加する</button>
+      <div class="divider">ひとりで練習</div>
+      <div class="seg" id="cpuSeg">
+        <button data-v="0">よわい</button><button data-v="1" class="on">ふつう</button><button data-v="2">つよい</button>
+      </div>
+      <button id="cpuBtn" class="ghost">CPUと対戦</button>
+      <p class="err" id="menuErr"></p>
+    </div>
+  </div>
+
+  <div class="overlay" id="waiting" hidden>
+    <p class="sub">招待コード</p>
+    <div id="roomCode">------</div>
+    <p class="sub">相手にこのページのリンクとコードを送ってね。<br>相手が参加すると自動で始まるよ。</p>
+    <div class="panel">
+      <button id="shareBtn">リンクとコードを送る</button>
+      <button id="copyBtn" class="ghost">コードをコピー</button>
+      <button id="cancelWaitBtn" class="ghost">やめる</button>
+      <p class="err" id="waitErr"></p>
+    </div>
+  </div>
+
+  <div class="overlay" id="result" hidden>
+    <h1 id="resultTitle">勝ち！</h1>
+    <p class="sub" id="resultSub"></p>
+    <div class="panel">
+      <button id="rematchBtn">もう一回</button>
+      <button id="backBtn" class="ghost">メニューに戻る</button>
+    </div>
+  </div>
+</div>
+
+<div id="bar" hidden>
+  <button id="leaveBtn" class="ghost">退出</button>
+  <button id="soundBtn" class="ghost">音: ON</button>
+</div>
+<div class="hint" id="hint" hidden>ドラッグで移動、フリックで突進！相手を土俵の外へ押し出してね</div>
+
+<script>
+"use strict";
+/* ===== 定数 ===== */
+const W = 420, H = 640, CX = W/2, CY = H/2, RING_R = 178, P_R = 34;
+const CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+const PEER_PREFIX = "moko-sumo-";
+const $ = id => document.getElementById(id);
+const canvas = $("game"), ctx = canvas.getContext("2d");
+
+/* ===== 状態 =====
+   座標は「ホストが下、ゲスト/CPUが上」の共通座標。
+   ゲスト画面では180度回転して表示し、自分を下にする。 */
+let mode = "menu";           // menu | waiting | joining | online | cpu
+let role = null;             // host | guest | cpu
+let target = 3, cpuLevel = 1;
+let myName = "あなた", oppName = "あいて";
+let phase = "idle";          // idle | countdown | play | roundover | over
+let phaseUntil = 0, timeLeft = 60;
+let score = { host: 0, guest: 0 };
+function newPlayer(y) { return { x: CX, y, vx: 0, vy: 0, dashCd: 0, dashing: 0, face: 0 }; }
+let hostP = newPlayer(CY + 105), guestP = newPlayer(CY - 105);
+let myInput = { x: 0, y: 0 }, guestInput = { x: 0, y: 0 };
+let snapshots = [];
+let roundFlash = 0, lastRoundMine = false, shake = 0;
+let particles = [];
+let soundOn = true, audioCtx = null, lastHitSound = 0, lastVibrate = 0;
+
+/* ===== 通信 ===== */
+let peer = null, conn = null, roomCode = "", joinTimer = null, pingTimer = null;
+let transport = null;
+let mqttClients = [], mqttActive = null, fallbackTimer = null, helloTimer = null, lastOppMsgAt = 0;
+const MQTT_BROKERS = ["wss://broker.emqx.io:8084/mqtt", "wss://broker.hivemq.com:8884/mqtt"];
+
+function myPlayer()  { return role === "guest" ? guestP : hostP; }
+function oppPlayer() { return role === "guest" ? hostP : guestP; }
+function isAuthority() { return role === "host" || role === "cpu"; }
+function setStatus(t) { $("status").firstChild.textContent = t; }
+function setErr(t) { $("menuErr").textContent = t || ""; }
+
+function beep(freq, dur, vol) {
+  if (!soundOn) return;
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = "triangle"; o.frequency.value = freq;
+    g.gain.setValueAtTime(vol || .12, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(.001, audioCtx.currentTime + dur);
+    o.connect(g).connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime + dur);
+  } catch (e) {}
+}
+function hitSound(strong) {
+  const now = performance.now();
+  if (now - lastHitSound < 70) return;
+  lastHitSound = now;
+  beep(strong ? 150 : 220, .12, strong ? .22 : .1);
+  if (strong && navigator.vibrate && now - lastVibrate > 180) { navigator.vibrate(35); lastVibrate = now; }
+}
+
+/* ===== 画面切り替え ===== */
+function show(id) {
+  for (const o of ["menu", "waiting", "result"]) $(o).hidden = o !== id;
+  const inGame = !id;
+  $("bar").hidden = !inGame;
+  $("hint").hidden = !inGame;
+}
+function updateScoreboard() {
+  const mine = role === "guest" ? score.guest : score.host;
+  const opp  = role === "guest" ? score.host : score.guest;
+  $("myScore").textContent = mine;
+  $("oppScore").textContent = opp;
+  $("myNameLabel").textContent = myName;
+  $("oppName").textContent = oppName;
+}
+
+/* ===== 試合進行（ホスト/CPU側が判定） ===== */
+function resetPositions() {
+  hostP = newPlayer(CY + 105);
+  guestP = newPlayer(CY - 105);
+  myInput = { x: 0, y: 0 }; guestInput = { x: 0, y: 0 };
+  particles = [];
+}
+function startMatch() {
+  score = { host: 0, guest: 0 };
+  resetPositions();
+  timeLeft = 60;
+  phase = "countdown";
+  phaseUntil = performance.now() + 1800;
+  updateScoreboard();
+  show(null);
+  setStatus(target + "本先取！");
+  sendState(true);
+}
+function startRound() {
+  resetPositions();
+  timeLeft = 60;
+  phase = "countdown";
+  phaseUntil = performance.now() + 1200;
+  sendState(true);
+}
+function onRoundEnd(winner) { // "host" | "guest" | null(引き分け)
+  if (winner) score[winner]++;
+  updateScoreboard();
+  roundFlash = performance.now() + 1300;
+  lastRoundMine = winner !== null && ((role === "guest") === (winner === "guest"));
+  beep(winner === null ? 440 : lastRoundMine ? 880 : 220, .4, .18);
+  if (navigator.vibrate) navigator.vibrate(lastRoundMine ? [50, 50, 100] : 150);
+  const champ = score.host >= target ? "host" : score.guest >= target ? "guest" : null;
+  if (champ) {
+    phase = "over";
+    sendState(true);
+    showResult(champ);
+    return;
+  }
+  phase = "roundover";
+  phaseUntil = performance.now() + 1500;
+  sendState(true);
+}
+function showResult(winner) {
+  const iWon = (role === "guest") === (winner === "guest");
+  $("resultTitle").textContent = iWon ? "勝ち！🎉" : "負け…";
+  const mine = role === "guest" ? score.guest : score.host;
+  const opp  = role === "guest" ? score.host : score.guest;
+  $("resultSub").textContent = mine + " - " + opp + (mode === "cpu" ? "" : "（相手が「もう一回」を押しても再戦できるよ）");
+  show("result");
+  setStatus(iWon ? "勝ち！" : "負け…");
+}
+
+/* ===== 物理演算 ===== */
+function applyInput(p, input, dt, power) {
+  p.vx += input.x * 1500 * (power || 1) * dt;
+  p.vy += input.y * 1500 * (power || 1) * dt;
+  const damp = Math.exp(-2.1 * dt);
+  p.vx *= damp; p.vy *= damp;
+  p.x += p.vx * dt;
+  p.y += p.vy * dt;
+  if (Math.hypot(p.vx, p.vy) > 30) p.face = Math.atan2(p.vy, p.vx);
+  p.dashCd = Math.max(0, p.dashCd - dt);
+  p.dashing = Math.max(0, p.dashing - dt);
+}
+function tryDash(p, dx, dy) {
+  if (phase !== "play" || p.dashCd > 0) return false;
+  const d = Math.hypot(dx, dy);
+  if (d < .1) return false;
+  p.vx += dx / d * 640;
+  p.vy += dy / d * 640;
+  p.dashCd = 1.15;
+  p.dashing = .28;
+  spawnDust(p.x, p.y, 8);
+  beep(320, .1, .08);
+  return true;
+}
+function spawnDust(x, y, n) {
+  for (let i = 0; i < n; i++) {
+    particles.push({ x, y, vx: (Math.random() - .5) * 160, vy: (Math.random() - .5) * 160,
+                     life: .45 + Math.random() * .3, r: 3 + Math.random() * 6 });
+  }
+  if (particles.length > 140) particles.splice(0, particles.length - 140);
+}
+function collidePlayers() {
+  const a = hostP, b = guestP;
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const dist = Math.hypot(dx, dy), minDist = P_R * 2;
+  if (dist >= minDist || dist === 0) return;
+  const nx = dx / dist, ny = dy / dist;
+  const overlap = (minDist - dist) / 2;
+  a.x -= nx * overlap; a.y -= ny * overlap;
+  b.x += nx * overlap; b.y += ny * overlap;
+  const relVx = b.vx - a.vx, relVy = b.vy - a.vy;
+  const closing = -(relVx * nx + relVy * ny); // 近づく速さ
+  if (closing <= 0) return;
+  let impulse = closing * .82;
+  if (a.dashing > 0 && b.dashing <= 0) impulse += 240;
+  if (b.dashing > 0 && a.dashing <= 0) impulse += 240;
+  a.vx -= nx * impulse; a.vy -= ny * impulse;
+  b.vx += nx * impulse; b.vy += ny * impulse;
+  shake = Math.min(10, closing / 55);
+  spawnDust((a.x + b.x) / 2, (a.y + b.y) / 2, closing > 420 ? 16 : 7);
+  hitSound(closing > 380);
+}
+function stepPhysics(dt) {
+  applyInput(hostP, myInput, dt, 1);
+  if (mode === "cpu") cpuThink(dt);
+  else applyInput(guestP, guestInput, dt, 1);
+  collidePlayers();
+  timeLeft -= dt;
+  const dHost = Math.hypot(hostP.x - CX, hostP.y - CY);
+  const dGuest = Math.hypot(guestP.x - CX, guestP.y - CY);
+  const hostOut = dHost > RING_R + 6, guestOut = dGuest > RING_R + 6;
+  if (hostOut && guestOut) onRoundEnd(dHost > dGuest ? "guest" : "host");
+  else if (guestOut) onRoundEnd("host");
+  else if (hostOut) onRoundEnd("guest");
+  else if (timeLeft <= 0) onRoundEnd(dHost === dGuest ? null : dHost < dGuest ? "host" : "guest");
+}
+let cpuDashAt = 0;
+function cpuThink(dt) {
+  const speeds = [.62, .85, 1.08], errs = [.5, .26, .1];
+  const me = guestP, foe = hostP;
+  const dCenter = Math.hypot(me.x - CX, me.y - CY);
+  let tx, ty;
+  if (dCenter > RING_R - 78) { tx = CX; ty = CY; }        // 土俵際では中央へ戻る
+  else { tx = foe.x + foe.vx * .18; ty = foe.y + foe.vy * .18; }
+  let dx = tx - me.x, dy = ty - me.y;
+  const d = Math.hypot(dx, dy) || 1;
+  const wob = Math.sin(performance.now() / 480) * errs[cpuLevel];
+  const cos = Math.cos(wob), sin = Math.sin(wob);
+  const ix = (dx / d) * cos - (dy / d) * sin;
+  const iy = (dx / d) * sin + (dy / d) * cos;
+  applyInput(me, { x: ix, y: iy }, dt, speeds[cpuLevel]);
+  const distFoe = Math.hypot(foe.x - me.x, foe.y - me.y);
+  const now = performance.now();
+  if (phase === "play" && distFoe < 165 && distFoe > 70 && dCenter < RING_R - 55 && now > cpuDashAt) {
+    if (tryDash(me, foe.x - me.x, foe.y - me.y)) cpuDashAt = now + [2600, 1900, 1300][cpuLevel];
+  }
+}
+
+/* ===== 描画 ===== */
+function view(p) { return role === "guest" ? { x: W - p.x, y: H - p.y } : { x: p.x, y: p.y }; }
+function drawPlayer(p, color, dark, isMe) {
+  const v = view(p);
+  // 影
+  ctx.beginPath(); ctx.ellipse(v.x, v.y + P_R * .82, P_R * .9, P_R * .32, 0, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(0,0,0,.3)"; ctx.fill();
+  // 突進中エフェクト
+  if (p.dashing > 0) {
+    ctx.beginPath(); ctx.arc(v.x, v.y, P_R + 7, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(255,220,120,.9)"; ctx.lineWidth = 4; ctx.stroke();
+  }
+  // 体
+  const g = ctx.createRadialGradient(v.x - 10, v.y - 12, 6, v.x, v.y, P_R);
+  g.addColorStop(0, "#ffe3c2"); g.addColorStop(1, "#f2b98a");
+  ctx.beginPath(); ctx.arc(v.x, v.y, P_R, 0, Math.PI * 2);
+  ctx.fillStyle = g; ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = "rgba(90,50,20,.55)"; ctx.stroke();
+  // まわし
+  ctx.save();
+  ctx.beginPath(); ctx.arc(v.x, v.y, P_R - 1.5, 0, Math.PI * 2); ctx.clip();
+  ctx.fillStyle = color;
+  ctx.fillRect(v.x - P_R, v.y + P_R * .28, P_R * 2, P_R * .5);
+  ctx.fillStyle = dark;
+  ctx.fillRect(v.x - P_R, v.y + P_R * .28, P_R * 2, 5);
+  ctx.restore();
+  // 顔（進行方向を向く）
+  const fa = role === "guest" ? p.face + Math.PI : p.face;
+  const fx = Math.cos(fa) * 7, fy = Math.sin(fa) * 7;
+  ctx.fillStyle = "#333";
+  for (const sgn of [-1, 1]) {
+    ctx.beginPath();
+    ctx.arc(v.x + fx + Math.cos(fa + Math.PI/2) * 10 * sgn,
+            v.y - 8 + fy + Math.sin(fa + Math.PI/2) * 10 * sgn, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.beginPath(); ctx.arc(v.x + fx, v.y + 3 + fy, 5, .15 * Math.PI, .85 * Math.PI);
+  ctx.strokeStyle = "#8a4b2a"; ctx.lineWidth = 2.5; ctx.stroke();
+  // ちょんまげ
+  ctx.beginPath(); ctx.ellipse(v.x, v.y - P_R + 3, 9, 6, 0, 0, Math.PI * 2);
+  ctx.fillStyle = "#2b2b2b"; ctx.fill();
+  // 自分の突進クールダウン
+  if (isMe && phase === "play") {
+    const ratio = 1 - Math.min(1, p.dashCd / 1.15);
+    ctx.beginPath();
+    ctx.arc(v.x, v.y, P_R + 6, -Math.PI/2, -Math.PI/2 + Math.PI * 2 * ratio);
+    ctx.strokeStyle = ratio >= 1 ? "#ffd166" : "rgba(255,209,102,.35)";
+    ctx.lineWidth = 3.5; ctx.stroke();
+  }
+}
+function draw() {
+  ctx.save();
+  if (shake > .3) {
+    ctx.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake);
+    shake *= .86;
+  }
+  // 背景
+  const bg = ctx.createRadialGradient(CX, CY, 60, CX, CY, 430);
+  bg.addColorStop(0, "#274a73"); bg.addColorStop(1, "#0a1a2e");
+  ctx.fillStyle = bg; ctx.fillRect(-14, -14, W + 28, H + 28);
+  // 土俵
+  const sand = ctx.createRadialGradient(CX - 40, CY - 50, 40, CX, CY, RING_R + 26);
+  sand.addColorStop(0, "#f4dcb2"); sand.addColorStop(1, "#ddb57e");
+  ctx.beginPath(); ctx.arc(CX, CY, RING_R + 24, 0, Math.PI * 2);
+  ctx.fillStyle = sand; ctx.fill();
+  ctx.beginPath(); ctx.arc(CX, CY, RING_R + 24, 0, Math.PI * 2);
+  ctx.strokeStyle = "rgba(120,80,35,.6)"; ctx.lineWidth = 3; ctx.stroke();
+  // 俵
+  const me = myPlayer();
+  const myDist = Math.hypot(me.x - CX, me.y - CY);
+  const danger = phase === "play" && myDist > RING_R - 52;
+  ctx.beginPath(); ctx.arc(CX, CY, RING_R, 0, Math.PI * 2);
+  ctx.strokeStyle = danger && Math.floor(performance.now() / 220) % 2
+    ? "#ff4757" : "#a9803f";
+  ctx.lineWidth = 13; ctx.stroke();
+  ctx.beginPath(); ctx.arc(CX, CY, RING_R, 0, Math.PI * 2);
+  ctx.strokeStyle = "rgba(255,255,255,.35)"; ctx.lineWidth = 2; ctx.stroke();
+  // 仕切り線
+  ctx.fillStyle = "rgba(255,255,255,.85)";
+  ctx.fillRect(CX - 52, CY - 66, 104, 6);
+  ctx.fillRect(CX - 52, CY + 60, 104, 6);
+  // 土ぼこり
+  for (const pt of particles) {
+    const v = view(pt);
+    ctx.beginPath(); ctx.arc(v.x, v.y, pt.r, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(230,205,160," + Math.max(0, pt.life) + ")";
+    ctx.fill();
+  }
+  // 入力方向の矢印（自分）
+  if ((mode === "online" || mode === "cpu") && phase === "play" && Math.hypot(myInput.x, myInput.y) > .15) {
+    const v = view(me);
+    const iv = role === "guest" ? { x: -myInput.x, y: -myInput.y } : myInput;
+    ctx.beginPath();
+    ctx.moveTo(v.x + iv.x * (P_R + 12), v.y + iv.y * (P_R + 12));
+    ctx.lineTo(v.x + iv.x * (P_R + 34), v.y + iv.y * (P_R + 34));
+    ctx.strokeStyle = "rgba(56,225,255,.9)"; ctx.lineWidth = 5; ctx.lineCap = "round"; ctx.stroke();
+  }
+  drawPlayer(oppPlayer(), "#f43f63", "#b81f42", false);
+  drawPlayer(myPlayer(), "#17b6dd", "#0d7ea3", true);
+  ctx.restore();
+  // 残り時間
+  if (phase === "play" || phase === "countdown") {
+    ctx.fillStyle = timeLeft <= 10 && phase === "play" ? "#ff8fab" : "rgba(255,255,255,.92)";
+    ctx.font = "800 30px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText(String(Math.max(0, Math.ceil(timeLeft))), CX, 42);
+  }
+  const now = performance.now();
+  if (now < roundFlash && phase !== "over") {
+    ctx.fillStyle = lastRoundMine ? "rgba(56,225,255,.14)" : "rgba(255,93,126,.14)";
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#fff"; ctx.font = "800 46px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText(lastRoundMine ? "押し出し！" : "場外…", CX, CY - 120);
+  }
+  if (phase === "countdown") {
+    const remain = Math.max(0, phaseUntil - now);
+    const n = Math.ceil(remain / 600);
+    ctx.fillStyle = "rgba(255,255,255,.95)"; ctx.font = "800 84px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText(String(Math.min(3, Math.max(1, n))), CX, CY + 30);
+    ctx.font = "700 22px sans-serif";
+    ctx.fillText("はっけよい…", CX, CY + 72);
+  }
+}
+
+/* ===== メインループ ===== */
+let lastFrame = performance.now(), lastSend = 0;
+function loop(now) {
+  requestAnimationFrame(loop);
+  const dt = Math.min(.033, (now - lastFrame) / 1000);
+  lastFrame = now;
+  // 土ぼこり更新
+  for (const pt of particles) { pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.life -= dt; }
+  particles = particles.filter(pt => pt.life > 0);
+  if (mode === "online" && transport === "mqtt" && lastOppMsgAt && now - lastOppMsgAt > 12000) {
+    backToMenu("相手との接続が切れたよ");
+  }
+  if (mode === "online" || mode === "cpu") {
+    if (isAuthority()) {
+      if (phase === "countdown" && now >= phaseUntil) { phase = "play"; sendState(true); }
+      else if (phase === "roundover" && now >= phaseUntil) startRound();
+      else if (phase === "play") stepPhysics(dt);
+      else { // カウントダウン中もクールダウンだけ進める
+        hostP.dashCd = Math.max(0, hostP.dashCd - dt);
+        guestP.dashCd = Math.max(0, guestP.dashCd - dt);
+      }
+      if (mode === "online" && now - lastSend > 33) { sendState(false); lastSend = now; }
+    } else {
+      // ゲスト：自分はローカル予測、相手は補間
+      if (phase === "play") applyInput(guestP, myInput, dt, 1);
+      else guestP.dashCd = Math.max(0, guestP.dashCd - dt);
+      applySnapshot(now - 70);
+      if (now - lastSend > 33) { sendInput(); lastSend = now; }
+    }
+  }
+  draw();
+}
+requestAnimationFrame(loop);
+
+/* ===== 同期メッセージ ===== */
+function packPlayer(p) {
+  return { x: Math.round(p.x), y: Math.round(p.y), vx: Math.round(p.vx), vy: Math.round(p.vy),
+           dashCd: +p.dashCd.toFixed(2), dashing: +p.dashing.toFixed(2), face: +p.face.toFixed(2) };
+}
+function sendState(force) {
+  if (mode !== "online" || role !== "host") return;
+  sendMsg({
+    t: "state", host: packPlayer(hostP), guest: packPlayer(guestP),
+    score, phase, phaseIn: Math.max(0, phaseUntil - performance.now()),
+    target, timeLeft: +timeLeft.toFixed(1)
+  });
+}
+function sendInput() {
+  sendMsg({ t: "input", x: +myInput.x.toFixed(2), y: +myInput.y.toFixed(2) });
+}
+function mqttTopic(dir) { return "moko-sumo/v1/" + roomCode.toLowerCase() + "/" + dir; }
+function sendMsg(msg) {
+  if (transport === "mqtt" && mqttActive && mqttActive.connected) {
+    mqttActive.publish(mqttTopic(role === "host" ? "guest" : "host"), JSON.stringify(msg), { qos: 0 });
+  } else if (conn && conn.open) {
+    conn.send(msg);
+  }
+}
+function applySnapshot(renderAt) {
+  if (!snapshots.length) return;
+  while (snapshots.length > 2 && snapshots[1].at <= renderAt) snapshots.shift();
+  const a = snapshots[0], b = snapshots[1];
+  if (!b || b.at <= a.at) {
+    hostP.x = a.host.x; hostP.y = a.host.y; hostP.face = a.host.face;
+    return;
+  }
+  const k = Math.max(0, Math.min(1, (renderAt - a.at) / (b.at - a.at)));
+  hostP.x = a.host.x + (b.host.x - a.host.x) * k;
+  hostP.y = a.host.y + (b.host.y - a.host.y) * k;
+  hostP.face = b.host.face;
+  hostP.dashing = b.host.dashing;
+}
+function onGuestState(msg) {
+  const now = performance.now();
+  snapshots.push({ at: now, host: msg.host });
+  if (snapshots.length > 12) snapshots.shift();
+  // 自分の位置をサーバー側とすり合わせ
+  const dx = msg.guest.x - guestP.x, dy = msg.guest.y - guestP.y;
+  if (Math.hypot(dx, dy) > 130) { guestP.x = msg.guest.x; guestP.y = msg.guest.y; }
+  else { guestP.x += dx * .22; guestP.y += dy * .22; }
+  guestP.vx = guestP.vx * .6 + msg.guest.vx * .4;
+  guestP.vy = guestP.vy * .6 + msg.guest.vy * .4;
+  guestP.dashCd = msg.guest.dashCd;
+  const guestScored = msg.score.guest > score.guest;
+  const hostScored = msg.score.host > score.host;
+  score = msg.score; target = msg.target; timeLeft = msg.timeLeft;
+  if (guestScored || hostScored) {
+    updateScoreboard();
+    roundFlash = now + 1300;
+    lastRoundMine = guestScored;
+    beep(lastRoundMine ? 880 : 220, .4, .18);
+    if (navigator.vibrate) navigator.vibrate(lastRoundMine ? [50, 50, 100] : 150);
+  }
+  if (msg.phase !== phase) {
+    phase = msg.phase;
+    phaseUntil = now + (msg.phaseIn || 0);
+    if (phase === "countdown") { show(null); snapshots = []; guestP.x = msg.guest.x; guestP.y = msg.guest.y; }
+    if (phase === "over") showResult(score.host >= target ? "host" : "guest");
+  } else if (phase === "countdown" || phase === "roundover") {
+    phaseUntil = now + (msg.phaseIn || 0);
+  }
+}
+
+/* ===== 接続まわり ===== */
+function makeCode() {
+  let c = "";
+  for (let i = 0; i < 6; i++) c += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+  return c;
+}
+function cleanupTransport() {
+  clearTimeout(joinTimer); clearTimeout(fallbackTimer);
+  clearInterval(pingTimer); clearInterval(helloTimer);
+  if (conn) { try { conn.close(); } catch (e) {} conn = null; }
+  if (peer) { try { peer.destroy(); } catch (e) {} peer = null; }
+  for (const cl of mqttClients) { try { cl.end(true); } catch (e) {} }
+  mqttClients = []; mqttActive = null; transport = null; lastOppMsgAt = 0;
+  $("ping").textContent = "";
+}
+function backToMenu(msg) {
+  cleanupTransport();
+  mode = "menu"; role = null; phase = "idle";
+  score = { host: 0, guest: 0 };
+  resetPositions(false);
+  oppName = "あいて";
+  $("joinBtn").disabled = false;
+  updateScoreboard();
+  show("menu");
+  setStatus("ルームを作るか、招待コードで参加してね");
+  setErr(msg || "");
+}
+function acceptTransport(via, client) {
+  transport = via;
+  mqttActive = via === "mqtt" ? client : null;
+  clearTimeout(fallbackTimer); clearInterval(helloTimer);
+  lastOppMsgAt = performance.now();
+  if (via === "mqtt") {
+    if (peer) { try { peer.destroy(); } catch (e) {} peer = null; }
+    if (conn) { try { conn.close(); } catch (e) {} conn = null; }
+    for (const cl of mqttClients) if (cl !== client) { try { cl.end(true); } catch (e) {} }
+    mqttClients = client ? [client] : [];
+  } else {
+    for (const cl of mqttClients) { try { cl.end(true); } catch (e) {} }
+    mqttClients = [];
+  }
+}
+function handleMsg(msg, via, client) {
+  if (!msg || typeof msg !== "object") return;
+  // 確立済みの通信経路以外からの通常メッセージは無視（hello/startは除く）
+  if (mode === "online" && transport && via !== transport && msg.t !== "hello") return;
+  lastOppMsgAt = performance.now();
+  if (role === "host") {
+    if (msg.t === "hello") {
+      if (mode === "online") return;
+      oppName = String(msg.name || "あいて").slice(0, 10);
+      acceptTransport(via, client);
+      mode = "online";
+      updateScoreboard();
+      sendMsg({ t: "start", target, hostName: myName });
+      startMatch();
+      startPing();
+    } else if (msg.t === "input") {
+      guestInput = { x: msg.x || 0, y: msg.y || 0 };
+    } else if (msg.t === "dash") {
+      tryDash(guestP, msg.dx, msg.dy);
+    } else if (msg.t === "rematch") {
+      if (phase === "over") startMatch();
+    } else if (msg.t === "ping") {
+      sendMsg({ t: "pong", at: msg.at });
+    } else if (msg.t === "leave") {
+      backToMenu("相手が退出したよ");
+    }
+  } else if (role === "guest") {
+    if (msg.t === "start") {
+      if (mode === "online") return;
+      clearTimeout(joinTimer);
+      acceptTransport(via, client);
+      target = msg.target; oppName = String(msg.hostName || "あいて").slice(0, 10);
+      mode = "online";
+      score = { host: 0, guest: 0 };
+      resetPositions(false);
+      snapshots = [];
+      updateScoreboard();
+      show(null);
+      setStatus(target + "本先取！");
+      startPing();
+    } else if (msg.t === "state") {
+      onGuestState(msg);
+    } else if (msg.t === "pong") {
+      $("ping").textContent = "通信 " + Math.max(1, Math.round(performance.now() - msg.at)) + "ms";
+    } else if (msg.t === "leave") {
+      backToMenu("相手が退出したよ");
+    } else if (msg.t === "full") {
+      backToMenu("そのルームはもう対戦中だよ");
+    }
+  }
+}
+function wireConn(c) {
+  conn = c;
+  c.on("data", msg => handleMsg(msg, "peer", null));
+  c.on("close", () => {
+    if (transport === "mqtt") return;
+    if (mode === "online") backToMenu("接続が切れたよ。もう一度試してね");
+    else if (mode === "joining") startMqttGuest(0);
+  });
+  c.on("error", () => {
+    if (mode === "joining" && transport !== "mqtt") startMqttGuest(0);
+  });
+}
+function startPing() {
+  clearInterval(pingTimer);
+  if (role !== "guest") return;
+  pingTimer = setInterval(() => sendMsg({ t: "ping", at: performance.now() }), 2000);
+}
+/* 直接接続できない回線向けの中継（MQTT over WebSocket）フォールバック */
+function mqttConnect(broker, subscribeDir) {
+  const client = mqtt.connect(broker, {
+    clientId: "ah-" + Math.random().toString(16).slice(2, 12),
+    username: "ah-" + roomCode.toLowerCase(),
+    reconnectPeriod: 2000,
+    connectTimeout: 8000,
+    clean: true
+  });
+  client.on("connect", () => client.subscribe(mqttTopic(subscribeDir), { qos: 0 }));
+  client.on("message", (topic, payload) => {
+    try { handleMsg(JSON.parse(payload.toString()), "mqtt", client); } catch (e) {}
+  });
+  client.on("error", () => {});
+  mqttClients.push(client);
+  return client;
+}
+function startMqttHost() {
+  if (typeof mqtt === "undefined") return;
+  for (const broker of MQTT_BROKERS) mqttConnect(broker, "host");
+}
+function startMqttGuest(brokerIdx) {
+  if (mode !== "joining" || transport === "mqtt" || typeof mqtt === "undefined") return;
+  if (brokerIdx >= MQTT_BROKERS.length) return;
+  setStatus("接続中…（中継経由）");
+  const client = mqttConnect(MQTT_BROKERS[brokerIdx], "guest");
+  transport = "mqtt"; mqttActive = client;
+  const hello = () => {
+    if (mode === "joining" && client.connected) {
+      client.publish(mqttTopic("host"), JSON.stringify({ t: "hello", name: myName }), { qos: 0 });
+    }
+  };
+  client.on("connect", hello);
+  clearInterval(helloTimer);
+  helloTimer = setInterval(hello, 1200);
+  setTimeout(() => {
+    if (mode === "joining" && brokerIdx + 1 < MQTT_BROKERS.length) {
+      try { client.end(true); } catch (e) {}
+      mqttClients = mqttClients.filter(c => c !== client);
+      transport = null; mqttActive = null;
+      startMqttGuest(brokerIdx + 1);
+    }
+  }, 9000);
+}
+function newPeer(id) {
+  if (typeof Peer === "undefined") return { on: () => {}, destroy: () => {}, connect: () => null };
+  const p = id ? new Peer(id, { debug: 0 }) : new Peer({ debug: 0 });
+  p.on("disconnected", () => { try { p.reconnect(); } catch (e) {} });
+  return p;
+}
+
+function createRoom(attempt) {
+  attempt = attempt || 0;
+  setErr("");
+  roomCode = makeCode();
+  mode = "waiting"; role = "host";
+  $("roomCode").textContent = roomCode;
+  $("waitErr").textContent = "ルームを作成中…";
+  show("waiting");
+  setStatus("相手の参加を待ってるよ");
+  startMqttHost();
+  peer = newPeer(PEER_PREFIX + roomCode.toLowerCase());
+  peer.on("open", () => { $("waitErr").textContent = ""; });
+  peer.on("connection", c => {
+    if (conn && conn.open) {
+      c.on("open", () => { c.send({ t: "full" }); setTimeout(() => c.close(), 300); });
+      return;
+    }
+    wireConn(c);
+  });
+  peer.on("error", err => {
+    if (err.type === "unavailable-id" && attempt < 5 && mode === "waiting") {
+      cleanupTransport();
+      createRoom(attempt + 1);
+    }
+    // それ以外のエラーでも中継経由で参加できるので待機を続ける
+  });
+}
+function joinRoom() {
+  const code = $("codeInput").value.trim().toUpperCase();
+  if (code.length !== 6) { setErr("招待コードは6文字だよ"); return; }
+  setErr("");
+  mode = "joining"; role = "guest"; roomCode = code;
+  setStatus("接続中…");
+  $("joinBtn").disabled = true;
+  peer = newPeer(null);
+  peer.on("open", () => {
+    const c = peer.connect(PEER_PREFIX + code.toLowerCase(), { reliable: true });
+    wireConn(c);
+    c.on("open", () => c.send({ t: "hello", name: myName }));
+  });
+  peer.on("error", err => {
+    if (mode === "joining") startMqttGuest(0);
+  });
+  // 直接接続が7秒で成立しなければ中継経由に切り替える
+  fallbackTimer = setTimeout(() => startMqttGuest(0), 7000);
+  joinTimer = setTimeout(() => {
+    if (mode === "joining") {
+      backToMenu("接続できなかったよ。コードと、相手が待機中か確認してね");
+    }
+  }, 30000);
+}
+
+/* ===== 入力 =====
+   ドラッグ方向に移動、フリック（素早く払って離す）で突進 */
+let pointerId = null, dragStart = null, dragTrail = [];
+function toCanonicalVec(vx, vy) {
+  return role === "guest" ? { x: -vx, y: -vy } : { x: vx, y: vy };
+}
+canvas.addEventListener("pointerdown", e => {
+  if (mode !== "online" && mode !== "cpu") return;
+  pointerId = e.pointerId;
+  canvas.setPointerCapture(e.pointerId);
+  dragStart = { x: e.clientX, y: e.clientY };
+  dragTrail = [{ x: e.clientX, y: e.clientY, t: performance.now() }];
+  beep(0, 0, 0);
+  e.preventDefault();
+});
+canvas.addEventListener("pointermove", e => {
+  if (e.pointerId !== pointerId || !dragStart) return;
+  const dx = e.clientX - dragStart.x, dy = e.clientY - dragStart.y;
+  const d = Math.hypot(dx, dy);
+  const mag = Math.min(1, d / 70);
+  myInput = d > 6 ? toCanonicalVec(dx / d * mag, dy / d * mag) : { x: 0, y: 0 };
+  dragTrail.push({ x: e.clientX, y: e.clientY, t: performance.now() });
+  while (dragTrail.length > 2 && performance.now() - dragTrail[0].t > 110) dragTrail.shift();
+  e.preventDefault();
+});
+function endPointer(e) {
+  if (e.pointerId !== pointerId) return;
+  pointerId = null;
+  // フリック判定：直近の移動速度が速ければ突進
+  if (dragTrail.length >= 2 && phase === "play") {
+    const a = dragTrail[0], b = dragTrail[dragTrail.length - 1];
+    const dt = Math.max(1, b.t - a.t) / 1000;
+    const vx = (b.x - a.x) / dt, vy = (b.y - a.y) / dt;
+    if (Math.hypot(vx, vy) > 650) {
+      const dir = toCanonicalVec(vx, vy);
+      if (isAuthority()) tryDash(hostP, dir.x, dir.y);
+      else {
+        tryDash(guestP, dir.x, dir.y);
+        sendMsg({ t: "dash", dx: +dir.x.toFixed(2), dy: +dir.y.toFixed(2) });
+      }
+    }
+  }
+  myInput = { x: 0, y: 0 };
+  dragStart = null; dragTrail = [];
+}
+canvas.addEventListener("pointerup", endPointer);
+canvas.addEventListener("pointercancel", endPointer);
+
+/* ===== UIイベント ===== */
+function segWire(id, fn) {
+  $(id).addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    for (const x of $(id).children) x.classList.toggle("on", x === b);
+    fn(Number(b.dataset.v));
+  });
+}
+segWire("targetSeg", v => target = v);
+segWire("cpuSeg", v => cpuLevel = v);
+
+function readName() {
+  myName = $("nameInput").value.trim().slice(0, 10) || "あなた";
+  try { localStorage.setItem("sumo-name", myName); } catch (e) {}
+  updateScoreboard();
+}
+$("createBtn").addEventListener("click", () => { readName(); createRoom(0); });
+$("joinBtn").addEventListener("click", () => { readName(); joinRoom(); });
+$("cpuBtn").addEventListener("click", () => {
+  readName();
+  cleanupTransport();
+  mode = "cpu"; role = "cpu";
+  oppName = "CPU（" + ["よわい", "ふつう", "つよい"][cpuLevel] + "）";
+  updateScoreboard();
+  startMatch();
+});
+$("cancelWaitBtn").addEventListener("click", () => backToMenu(""));
+function leaveGame() {
+  sendMsg({ t: "leave" });
+  setTimeout(() => backToMenu(""), transport === "mqtt" ? 200 : 0);
+}
+$("leaveBtn").addEventListener("click", leaveGame);
+$("backBtn").addEventListener("click", leaveGame);
+$("rematchBtn").addEventListener("click", () => {
+  if (mode === "cpu" || role === "host") startMatch();
+  else { sendMsg({ t: "rematch" }); setStatus("再戦をお願いしたよ…"); }
+});
+$("soundBtn").addEventListener("click", () => {
+  soundOn = !soundOn;
+  $("soundBtn").textContent = "音: " + (soundOn ? "ON" : "OFF");
+});
+$("copyBtn").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(roomCode); $("copyBtn").textContent = "コピーした！"; }
+  catch (e) { $("waitErr").textContent = "コピーできなかった。コードを長押しでコピーしてね"; }
+  setTimeout(() => $("copyBtn").textContent = "コードをコピー", 1600);
+});
+$("shareBtn").addEventListener("click", async () => {
+  const url = location.origin + location.pathname + "?room=" + roomCode;
+  const text = "押し出し相撲で対戦しよう！招待コード: " + roomCode;
+  if (navigator.share) {
+    try { await navigator.share({ title: "押し出し相撲", text, url }); } catch (e) {}
+  } else {
+    try {
+      await navigator.clipboard.writeText(text + "\n" + url);
+      $("shareBtn").textContent = "リンクをコピーした！";
+      setTimeout(() => $("shareBtn").textContent = "リンクとコードを送る", 1600);
+    } catch (e) { $("waitErr").textContent = url; }
+  }
+});
+$("codeInput").addEventListener("input", e => {
+  e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+});
+
+/* ===== 初期化 ===== */
+try {
+  const saved = localStorage.getItem("sumo-name");
+  if (saved) $("nameInput").value = saved;
+} catch (e) {}
+const roomParam = new URLSearchParams(location.search).get("room");
+if (roomParam) {
+  $("codeInput").value = roomParam.toUpperCase().slice(0, 6);
+  setStatus("招待コードが入ってるよ。「コードで参加する」を押してね");
+}
+if (typeof Peer === "undefined" && typeof mqtt === "undefined") {
+  setErr("通信ライブラリを読み込めなかったよ。ページを再読み込みしてね");
+  $("createBtn").disabled = true;
+  $("joinBtn").disabled = true;
+}
+updateScoreboard();
+show("menu");
+</script>
+</body>
+</html>
