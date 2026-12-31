@@ -90,6 +90,26 @@
   #bar button { padding: 11px; font-size: 14px; }
   #bar[hidden] { display: none; }
   .hint { font-size: 12px; color: #7fa6c9; padding-bottom: 10px; text-align: center; }
+  #controls { position: absolute; inset: auto 0 0 0; height: 150px; z-index: 4; pointer-events: none; }
+  #controls[hidden] { display: none; }
+  #joy {
+    position: absolute; left: 18px; bottom: 16px; width: 124px; height: 124px; border-radius: 50%;
+    background: rgba(10,28,51,.45); border: 2px solid rgba(140,210,255,.45);
+    pointer-events: auto; touch-action: none;
+  }
+  #joyKnob {
+    position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; border-radius: 50%;
+    transform: translate(-50%,-50%);
+    background: radial-gradient(circle at 35% 30%, #aeeaff, #17b6dd 70%);
+    box-shadow: 0 6px 16px rgba(0,0,0,.4);
+  }
+  #dashBtn {
+    position: absolute; right: 22px; bottom: 24px; width: 104px; height: 104px; border-radius: 50%;
+    font-size: 19px; pointer-events: auto; touch-action: none;
+    background: radial-gradient(circle at 35% 30%, #ffe29a, #f5a623 72%);
+    color: #5a3400; box-shadow: 0 8px 20px rgba(245,166,35,.45);
+  }
+  #dashBtn:active { transform: scale(.95); }
 </style>
 </head>
 <body>
@@ -101,6 +121,10 @@
 
 <div id="stage">
   <canvas id="game" width="420" height="640"></canvas>
+  <div id="controls" hidden>
+    <div id="joy"><div id="joyKnob"></div></div>
+    <button id="dashBtn">突進</button>
+  </div>
 
   <div class="overlay" id="menu">
     <h1>押し出し<span class="accent">相撲</span></h1>
@@ -151,7 +175,7 @@
   <button id="leaveBtn" class="ghost">退出</button>
   <button id="soundBtn" class="ghost">音: ON</button>
 </div>
-<div class="hint" id="hint" hidden>ドラッグで移動、フリックで突進！相手を土俵の外へ押し出してね</div>
+<div class="hint" id="hint" hidden>左スティックで移動、右の「突進」ボタンで体当たり！相手を土俵の外へ押し出してね</div>
 
 <script>
 "use strict";
@@ -219,6 +243,7 @@ function show(id) {
   const inGame = !id;
   $("bar").hidden = !inGame;
   $("hint").hidden = !inGame;
+  $("controls").hidden = !inGame;
 }
 function updateScoreboard() {
   const mine = role === "guest" ? score.guest : score.host;
@@ -284,10 +309,14 @@ function showResult(winner) {
 
 /* ===== 物理演算 ===== */
 function applyInput(p, input, dt, power) {
-  p.vx += input.x * 1500 * (power || 1) * dt;
-  p.vy += input.y * 1500 * (power || 1) * dt;
-  const damp = Math.exp(-2.1 * dt);
+  p.vx += input.x * 1900 * (power || 1) * dt;
+  p.vy += input.y * 1900 * (power || 1) * dt;
+  const damp = Math.exp(-3.4 * dt);
   p.vx *= damp; p.vy *= damp;
+  if (p.dashing <= 0) {
+    const sp = Math.hypot(p.vx, p.vy), cap = 440;
+    if (sp > cap) { p.vx = p.vx / sp * (cap + (sp - cap) * .35); p.vy = p.vy / sp * (cap + (sp - cap) * .35); }
+  }
   p.x += p.vx * dt;
   p.y += p.vy * dt;
   if (Math.hypot(p.vx, p.vy) > 30) p.face = Math.atan2(p.vy, p.vx);
@@ -300,7 +329,7 @@ function tryDash(p, dx, dy) {
   if (d < .1) return false;
   p.vx += dx / d * 640;
   p.vy += dy / d * 640;
-  p.dashCd = 1.15;
+  p.dashCd = .95;
   p.dashing = .28;
   spawnDust(p.x, p.y, 8);
   beep(320, .1, .08);
@@ -413,7 +442,7 @@ function drawPlayer(p, color, dark, isMe) {
   ctx.fillStyle = "#2b2b2b"; ctx.fill();
   // 自分の突進クールダウン
   if (isMe && phase === "play") {
-    const ratio = 1 - Math.min(1, p.dashCd / 1.15);
+    const ratio = 1 - Math.min(1, p.dashCd / .95);
     ctx.beginPath();
     ctx.arc(v.x, v.y, P_R + 6, -Math.PI/2, -Math.PI/2 + Math.PI * 2 * ratio);
     ctx.strokeStyle = ratio >= 1 ? "#ffd166" : "rgba(255,209,102,.35)";
@@ -522,6 +551,12 @@ function loop(now) {
       applySnapshot(now - 70);
       if (now - lastSend > 33) { sendInput(); lastSend = now; }
     }
+  }
+  if (!$("controls").hidden) {
+    const cd = myPlayer().dashCd;
+    const btn = $("dashBtn");
+    btn.style.opacity = cd > 0 ? .45 : 1;
+    btn.textContent = cd > 0 ? "…" : "突進";
   }
   draw();
 }
@@ -810,52 +845,71 @@ function joinRoom() {
 }
 
 /* ===== 入力 =====
-   ドラッグ方向に移動、フリック（素早く払って離す）で突進 */
-let pointerId = null, dragStart = null, dragTrail = [];
+   左スティックで移動、右ボタンで突進（キーボード: WASD/矢印 + Space） */
 function toCanonicalVec(vx, vy) {
   return role === "guest" ? { x: -vx, y: -vy } : { x: vx, y: vy };
 }
-canvas.addEventListener("pointerdown", e => {
-  if (mode !== "online" && mode !== "cpu") return;
-  pointerId = e.pointerId;
-  canvas.setPointerCapture(e.pointerId);
-  dragStart = { x: e.clientX, y: e.clientY };
-  dragTrail = [{ x: e.clientX, y: e.clientY, t: performance.now() }];
+function doDash() {
+  if (phase !== "play" || (mode !== "online" && mode !== "cpu")) return;
+  const me = myPlayer();
+  let dir;
+  if (Math.hypot(myInput.x, myInput.y) > .2) dir = myInput;
+  else dir = { x: Math.cos(me.face), y: Math.sin(me.face) };
+  if (isAuthority()) tryDash(hostP, dir.x, dir.y);
+  else {
+    tryDash(guestP, dir.x, dir.y);
+    sendMsg({ t: "dash", dx: +dir.x.toFixed(2), dy: +dir.y.toFixed(2) });
+  }
+}
+const joy = $("joy"), joyKnob = $("joyKnob");
+let joyPointer = null;
+function joyMove(e) {
+  const r = joy.getBoundingClientRect();
+  let dx = e.clientX - (r.left + r.width / 2);
+  let dy = e.clientY - (r.top + r.height / 2);
+  const d = Math.hypot(dx, dy), max = 42;
+  if (d > max) { dx = dx / d * max; dy = dy / d * max; }
+  joyKnob.style.transform = "translate(calc(-50% + " + dx + "px), calc(-50% + " + dy + "px))";
+  const mag = Math.min(1, d / max);
+  myInput = d > 5 ? toCanonicalVec(dx / (d || 1) * mag, dy / (d || 1) * mag) : { x: 0, y: 0 };
+}
+joy.addEventListener("pointerdown", e => {
+  joyPointer = e.pointerId;
+  joy.setPointerCapture(e.pointerId);
+  joyMove(e);
   beep(0, 0, 0);
   e.preventDefault();
 });
-canvas.addEventListener("pointermove", e => {
-  if (e.pointerId !== pointerId || !dragStart) return;
-  const dx = e.clientX - dragStart.x, dy = e.clientY - dragStart.y;
-  const d = Math.hypot(dx, dy);
-  const mag = Math.min(1, d / 70);
-  myInput = d > 6 ? toCanonicalVec(dx / d * mag, dy / d * mag) : { x: 0, y: 0 };
-  dragTrail.push({ x: e.clientX, y: e.clientY, t: performance.now() });
-  while (dragTrail.length > 2 && performance.now() - dragTrail[0].t > 110) dragTrail.shift();
-  e.preventDefault();
+joy.addEventListener("pointermove", e => {
+  if (e.pointerId === joyPointer) { joyMove(e); e.preventDefault(); }
 });
-function endPointer(e) {
-  if (e.pointerId !== pointerId) return;
-  pointerId = null;
-  // フリック判定：直近の移動速度が速ければ突進
-  if (dragTrail.length >= 2 && phase === "play") {
-    const a = dragTrail[0], b = dragTrail[dragTrail.length - 1];
-    const dt = Math.max(1, b.t - a.t) / 1000;
-    const vx = (b.x - a.x) / dt, vy = (b.y - a.y) / dt;
-    if (Math.hypot(vx, vy) > 650) {
-      const dir = toCanonicalVec(vx, vy);
-      if (isAuthority()) tryDash(hostP, dir.x, dir.y);
-      else {
-        tryDash(guestP, dir.x, dir.y);
-        sendMsg({ t: "dash", dx: +dir.x.toFixed(2), dy: +dir.y.toFixed(2) });
-      }
-    }
-  }
+function joyEnd(e) {
+  if (e.pointerId !== joyPointer) return;
+  joyPointer = null;
   myInput = { x: 0, y: 0 };
-  dragStart = null; dragTrail = [];
+  joyKnob.style.transform = "translate(-50%,-50%)";
 }
-canvas.addEventListener("pointerup", endPointer);
-canvas.addEventListener("pointercancel", endPointer);
+joy.addEventListener("pointerup", joyEnd);
+joy.addEventListener("pointercancel", joyEnd);
+$("dashBtn").addEventListener("pointerdown", e => { e.preventDefault(); doDash(); });
+
+const keys = new Set();
+addEventListener("keydown", e => {
+  if (e.code === "Space") { doDash(); e.preventDefault(); return; }
+  keys.add(e.code);
+  updateKeyInput();
+});
+addEventListener("keyup", e => { keys.delete(e.code); updateKeyInput(); });
+function updateKeyInput() {
+  if (joyPointer !== null) return;
+  let x = 0, y = 0;
+  if (keys.has("ArrowLeft") || keys.has("KeyA")) x -= 1;
+  if (keys.has("ArrowRight") || keys.has("KeyD")) x += 1;
+  if (keys.has("ArrowUp") || keys.has("KeyW")) y -= 1;
+  if (keys.has("ArrowDown") || keys.has("KeyS")) y += 1;
+  const d = Math.hypot(x, y);
+  myInput = d ? toCanonicalVec(x / d, y / d) : { x: 0, y: 0 };
+}
 
 /* ===== UIイベント ===== */
 function segWire(id, fn) {
