@@ -90,16 +90,6 @@
   #bar button { padding: 11px; font-size: 14px; }
   #bar[hidden] { display: none; }
   .hint { font-size: 12px; color: #7fa6c9; padding-bottom: 10px; text-align: center; }
-  #cheatPanel {
-    position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 6;
-    background: rgba(6,18,36,.94); border: 1.5px solid rgba(255,209,102,.55);
-    border-radius: 16px; padding: 14px; display: flex; flex-direction: column; gap: 10px;
-    box-shadow: 0 14px 40px rgba(0,0,0,.55);
-  }
-  #cheatPanel[hidden] { display: none; }
-  #cheatPanel .cheatTitle { font-size: 13px; font-weight: 800; color: #ffd166; text-align: left; }
-  #cheatPanel button { padding: 12px; font-size: 15px; }
-  #cheatPanel button.on { background: linear-gradient(180deg, #ffe29a, #f5a623); color: #5a3400; box-shadow: 0 6px 18px rgba(245,166,35,.4); }
 </style>
 </head>
 <body>
@@ -111,13 +101,6 @@
 
 <div id="stage">
   <canvas id="game" width="420" height="720"></canvas>
-  <div id="cheatPanel" hidden>
-    <div class="cheatTitle">チート</div>
-    <button id="cheatGoalBtn" class="ghost">確定ゴール: OFF</button>
-    <button id="cheatInvadeBtn" class="ghost">陣地侵入: OFF</button>
-    <button id="cheatCloseBtn" class="ghost">閉じる</button>
-  </div>
-
   <div class="overlay" id="menu">
     <h1>エア<span class="accent">ホッケー</span>対戦</h1>
     <p class="sub">スマホ同士で通信対戦。<br>ルームを作って招待コードを相手に送ってね。</p>
@@ -195,8 +178,9 @@ let myTarget = null;         // 自分マレットの目標位置（共通座標
 let snapshots = [];          // ゲスト用スナップショット履歴
 let goalFlash = 0, lastGoalMine = false;
 let cheatGoal = false;     // 自分のチート：確定ゴール（名前が「ましろ」のときだけ）
-let cheatInvade = false;   // 自分のチート：陣地侵入
-let guestCheatGoal = false, guestCheatInvade = false; // ホスト側：ゲストのチート状態
+let guestCheatGoal = false; // ホスト側：ゲストのチート状態
+let hostVersion = 0;       // ゲスト側：相手（ホスト）の版数
+let lastCheatReq = 0;
 let cheatShot = null;      // "host" | "guest" 確定ゴールショット中
 let cornerTime = 0;        // 角に挟まれている時間
 function cheatAvailable() { return myName === "ましろ"; }
@@ -246,21 +230,14 @@ function show(id) {
 function refreshSoundBtn() {
   const btn = $("soundBtn");
   if (cheatAvailable() && !$("bar").hidden) {
-    const anyOn = cheatGoal || cheatInvade;
-    btn.textContent = "チート" + (anyOn ? " ●" : "");
-    btn.style.borderColor = anyOn ? "#ffd166" : "";
-    btn.style.color = anyOn ? "#ffd166" : "";
+    btn.textContent = "チート: " + (cheatGoal ? "ON" : "OFF");
+    btn.style.borderColor = cheatGoal ? "#ffd166" : "";
+    btn.style.color = cheatGoal ? "#ffd166" : "";
   } else {
     btn.textContent = "音: " + (soundOn ? "ON" : "OFF");
     btn.style.borderColor = "";
     btn.style.color = "";
-    $("cheatPanel").hidden = true;
   }
-  const g = $("cheatGoalBtn"), v = $("cheatInvadeBtn");
-  g.textContent = "確定ゴール: " + (cheatGoal ? "ON" : "OFF");
-  g.classList.toggle("on", cheatGoal);
-  v.textContent = "陣地侵入: " + (cheatInvade ? "ON" : "OFF");
-  v.classList.toggle("on", cheatInvade);
 }
 function updateScoreboard() {
   const mine = role === "guest" ? score.guest : score.host;
@@ -320,12 +297,8 @@ function showResult(winner) {
 }
 
 /* ===== 物理演算 ===== */
-function clampMallet(m, isGuestSide, allowInvade) {
+function clampMallet(m, isGuestSide) {
   m.x = Math.max(MALLET_R, Math.min(W - MALLET_R, m.x));
-  if (allowInvade) {
-    m.y = Math.max(MALLET_R, Math.min(H - MALLET_R, m.y));
-    return;
-  }
   m.y = isGuestSide
     ? Math.max(MALLET_R, Math.min(H/2 - MALLET_R * .4, m.y))
     : Math.max(H/2 + MALLET_R * .4, Math.min(H - MALLET_R, m.y));
@@ -346,6 +319,14 @@ function moveMalletToward(m, tx, ty, dt, maxSpeed) {
   m.vy = dt > 0 ? (ny - m.y) / dt : 0;
   m.x = nx; m.y = ny;
 }
+function aimCheatShot(side) {
+  cheatShot = side;
+  const gx = W/2, gy = side === "host" ? -30 : H + 30;
+  const ddx = gx - puck.x, ddy = gy - puck.y, dd = Math.hypot(ddx, ddy) || 1;
+  puck.vx = ddx / dd * 1350;
+  puck.vy = ddy / dd * 1350;
+  hitSound(true);
+}
 function collideMallet(m, isHostSide) {
   const dx = puck.x - m.x, dy = puck.y - m.y;
   const dist = Math.hypot(dx, dy), minDist = MALLET_R + PUCK_R;
@@ -355,12 +336,7 @@ function collideMallet(m, isHostSide) {
   const nx = dx / dist, ny = dy / dist;
   // チート：弾いたら確定で相手ゴールへ
   if (cheatActiveFor(isHostSide) && phase === "play") {
-    cheatShot = isHostSide ? "host" : "guest";
-    const gx = W/2, gy = isHostSide ? -30 : H + 30;
-    const ddx = gx - puck.x, ddy = gy - puck.y, dd = Math.hypot(ddx, ddy) || 1;
-    puck.vx = ddx / dd * 1350;
-    puck.vy = ddy / dd * 1350;
-    hitSound(true);
+    aimCheatShot(isHostSide ? "host" : "guest");
     return;
   }
   puck.x = m.x + nx * minDist;
@@ -537,7 +513,7 @@ function loop(now) {
     if (myTarget && phase !== "over") {
       moveMalletToward(myMallet(), myTarget.x, myTarget.y, dt, 2800);
     }
-    if (phase !== "over") clampMallet(myMallet(), role === "guest", cheatInvade && cheatAvailable());
+    if (phase !== "over") clampMallet(myMallet(), role === "guest");
     if (isAuthority()) {
       if (mode === "cpu") cpuThink(dt);
       if (phase === "countdown" && now >= phaseUntil) { phase = "play"; sendState(true); }
@@ -548,6 +524,23 @@ function loop(now) {
     } else {
       // ゲスト：スナップショット補間（80ms遅延再生）
       applySnapshot(now - 80);
+      if (cheatGoal && cheatAvailable() && phase === "play" && now - lastCheatReq > 250) {
+        const d = Math.hypot(puck.x - guestMallet.x, puck.y - guestMallet.y);
+        if (d < MALLET_R + PUCK_R + 14) {
+          lastCheatReq = now;
+          if (hostVersion >= 3) {
+            sendMsg({ t: "cheatShot" });
+          } else {
+            // 相手が古い版でも効くよう、ゴール方向への超高速ショットとして送る
+            const gx = W/2, gy = H + 30;
+            const ddx = gx - puck.x, ddy = gy - puck.y, dd = Math.hypot(ddx, ddy) || 1;
+            sendMsg({ t: "mallet",
+              x: puck.x - ddx / dd * (MALLET_R + PUCK_R - 4),
+              y: Math.min(H/2 - MALLET_R * .4, puck.y - ddy / dd * (MALLET_R + PUCK_R - 4)),
+              vx: ddx / dd * 2800, vy: ddy / dd * 2800, cheatGoal: true });
+          }
+        }
+      }
       if (now - lastSend > 33) { sendMallet(); lastSend = now; }
     }
   }
@@ -566,7 +559,7 @@ function sendState(force) {
 }
 function sendMallet() {
   const m = guestMallet;
-  sendMsg({ t: "mallet", x: m.x, y: m.y, vx: m.vx, vy: m.vy, cheatGoal: cheatGoal && cheatAvailable(), cheatInvade: cheatInvade && cheatAvailable() });
+  sendMsg({ t: "mallet", x: m.x, y: m.y, vx: m.vx, vy: m.vy, cheatGoal: cheatGoal && cheatAvailable() });
 }
 function mqttTopic(dir) { return "moko-airhockey/v1/" + roomCode.toLowerCase() + "/" + dir; }
 function sendMsg(msg) {
@@ -639,8 +632,7 @@ function cleanupTransport() {
 function backToMenu(msg) {
   cleanupTransport();
   mode = "menu"; role = null; phase = "idle";
-  cheatGoal = false; cheatInvade = false;
-  guestCheatGoal = false; guestCheatInvade = false; cheatShot = null;
+  cheatGoal = false; guestCheatGoal = false; cheatShot = null; hostVersion = 0;
   score = { host: 0, guest: 0 };
   resetPositions(false);
   oppName = "あいて";
@@ -677,15 +669,16 @@ function handleMsg(msg, via, client) {
       acceptTransport(via, client);
       mode = "online";
       updateScoreboard();
-      sendMsg({ t: "start", target, hostName: myName });
+      sendMsg({ t: "start", target, hostName: myName, v: 3 });
       startMatch();
       startPing();
     } else if (msg.t === "mallet") {
       guestMallet.x = msg.x; guestMallet.y = msg.y;
       guestMallet.vx = msg.vx || 0; guestMallet.vy = msg.vy || 0;
       guestCheatGoal = !!msg.cheatGoal && oppName === "ましろ";
-      guestCheatInvade = !!msg.cheatInvade && oppName === "ましろ";
-      clampMallet(guestMallet, true, guestCheatInvade);
+      clampMallet(guestMallet, true);
+    } else if (msg.t === "cheatShot") {
+      if (oppName === "ましろ" && phase === "play" && !cheatShot) aimCheatShot("guest");
     } else if (msg.t === "rematch") {
       if (phase === "over") startMatch();
     } else if (msg.t === "ping") {
@@ -699,6 +692,7 @@ function handleMsg(msg, via, client) {
       clearTimeout(joinTimer);
       acceptTransport(via, client);
       target = msg.target; oppName = String(msg.hostName || "あいて").slice(0, 10);
+      hostVersion = msg.v || 0;
       mode = "online";
       score = { host: 0, guest: 0 };
       resetPositions(false);
@@ -764,7 +758,7 @@ function startMqttGuest(brokerIdx) {
   transport = "mqtt"; mqttActive = client;
   const hello = () => {
     if (mode === "joining" && client.connected) {
-      client.publish(mqttTopic("host"), JSON.stringify({ t: "hello", name: myName }), { qos: 0 });
+      client.publish(mqttTopic("host"), JSON.stringify({ t: "hello", name: myName, v: 3 }), { qos: 0 });
     }
   };
   client.on("connect", hello);
@@ -824,7 +818,7 @@ function joinRoom() {
   peer.on("open", () => {
     const c = peer.connect(PEER_PREFIX + code.toLowerCase(), { reliable: true });
     wireConn(c);
-    c.on("open", () => c.send({ t: "hello", name: myName }));
+    c.on("open", () => c.send({ t: "hello", name: myName, v: 3 }));
   });
   peer.on("error", err => {
     if (mode === "joining") startMqttGuest(0);
@@ -903,22 +897,16 @@ $("rematchBtn").addEventListener("click", () => {
 });
 $("soundBtn").addEventListener("click", () => {
   if (cheatAvailable() && !$("bar").hidden) {
-    $("cheatPanel").hidden = !$("cheatPanel").hidden;
+    cheatGoal = !cheatGoal;
     refreshSoundBtn();
+    if (role === "guest" && mode === "online") sendMallet();
+    beep(cheatGoal ? 1320 : 660, .12, .12);
+    if (navigator.vibrate) navigator.vibrate(cheatGoal ? [30, 40, 30] : 30);
   } else {
     soundOn = !soundOn;
     refreshSoundBtn();
   }
 });
-function cheatToggled() {
-  refreshSoundBtn();
-  if (role === "guest" && mode === "online") sendMallet();
-  beep(cheatGoal || cheatInvade ? 1320 : 660, .12, .12);
-  if (navigator.vibrate) navigator.vibrate(30);
-}
-$("cheatGoalBtn").addEventListener("click", () => { cheatGoal = !cheatGoal; cheatToggled(); });
-$("cheatInvadeBtn").addEventListener("click", () => { cheatInvade = !cheatInvade; cheatToggled(); });
-$("cheatCloseBtn").addEventListener("click", () => { $("cheatPanel").hidden = true; });
 $("copyBtn").addEventListener("click", async () => {
   try { await navigator.clipboard.writeText(roomCode); $("copyBtn").textContent = "コピーした！"; }
   catch (e) { $("waitErr").textContent = "コピーできなかった。コードを長押しでコピーしてね"; }
