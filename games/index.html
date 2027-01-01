@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#07111f">
+<meta property="og:title" content="Aoのゲーム置き場">
+<meta property="og:description" content="スマホで遊べる対戦ゲーム置き場。招待コードで友達と通信対戦。">
+<title>Aoのゲーム置き場</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    background: radial-gradient(120% 90% at 50% 0%, #12315c 0%, #07111f 55%, #040a14 100%);
+    color: #eef6ff;
+    min-height: 100dvh;
+    display: flex; flex-direction: column; align-items: center;
+    padding: calc(env(safe-area-inset-top) + 28px) 16px calc(env(safe-area-inset-bottom) + 20px);
+  }
+  header { text-align: center; margin-bottom: 24px; }
+  h1 { margin: 0; font-size: 32px; letter-spacing: .04em; }
+  h1 .accent { color: #38e1ff; }
+  .sub { margin: 8px 0 0; color: #a9c8e6; font-size: 13px; line-height: 1.6; }
+  main { width: min(100%, 520px); display: flex; flex-direction: column; gap: 14px; flex: 1; }
+  .card {
+    display: flex; gap: 16px; align-items: center;
+    background: rgba(16, 40, 72, .72);
+    border: 1.5px solid rgba(120,200,255,.28);
+    border-radius: 20px;
+    padding: 18px;
+    text-decoration: none; color: inherit;
+    box-shadow: 0 14px 36px rgba(0,0,0,.4);
+    transition: transform .12s ease, border-color .12s ease;
+  }
+  .card:active { transform: scale(.985); }
+  @media (hover: hover) {
+    .card:hover { border-color: rgba(56,225,255,.75); transform: translateY(-2px); }
+  }
+  .icon {
+    flex: 0 0 68px; width: 68px; height: 68px; border-radius: 18px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 36px;
+  }
+  .icon.hockey { background: linear-gradient(145deg, #0d3a5c, #17b6dd); }
+  .icon.sumo   { background: linear-gradient(145deg, #6e4a1f, #e0a458); }
+  .icon.ecard  { background: linear-gradient(145deg, #123f2e, #2e9e6b); }
+  .icon.lv2    { background: linear-gradient(145deg, #4a1230, #c22547); }
+  .card h2 { margin: 0 0 4px; font-size: 19px; }
+  .card p { margin: 0; color: #a9c8e6; font-size: 13px; line-height: 1.55; }
+  .tags { margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .tag {
+    font-size: 11px; font-weight: 700; color: #9fd8ff;
+    border: 1px solid rgba(120,200,255,.4); border-radius: 999px;
+    padding: 2px 9px;
+  }
+  .play {
+    margin-left: auto; flex: 0 0 auto;
+    font-size: 22px; color: #38e1ff; font-weight: 800;
+  }
+  footer {
+    margin-top: 34px; text-align: center;
+    color: #7fa6c9; font-size: 13px; letter-spacing: .06em;
+  }
+  footer .name { color: #cfe6ff; font-weight: 700; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Aoの<span class="accent">ゲーム置き場</span></h1>
+  <p class="sub">スマホでそのまま遊べるゲームたち。<br>対戦ゲームは招待コードで友達と通信対戦できるよ。</p>
+</header>
+
+<main>
+  <a class="card" href="../air-hockey/">
+    <div class="icon hockey">🏒</div>
+    <div>
+      <h2>エアホッケー対戦</h2>
+      <p>指でマレットを動かしてパックを弾き合う、王道の通信対戦。</p>
+      <div class="tags"><span class="tag">通信対戦</span><span class="tag">CPU対戦</span></div>
+    </div>
+    <div class="play">▶</div>
+  </a>
+
+  <a class="card" href="../sumo/">
+    <div class="icon sumo">💥</div>
+    <div>
+      <h2>押し出し相撲</h2>
+      <p>スティックで移動、突進ボタンで体当たり。相手を土俵の外へ押し出せ。</p>
+      <div class="tags"><span class="tag">通信対戦</span><span class="tag">CPU対戦</span></div>
+    </div>
+    <div class="play">▶</div>
+  </a>
+
+  <a class="card" href="../ecard/">
+    <div class="icon ecard">🃏</div>
+    <div>
+      <h2>Eカード対戦</h2>
+      <p>皇帝・市民・奴隷の心理戦。奴隷をいつ切るかが勝負の分かれ目。</p>
+      <div class="tags"><span class="tag">通信対戦</span><span class="tag">CPU対戦</span></div>
+    </div>
+    <div class="play">▶</div>
+  </a>
+
+  <a class="card" href="../">
+    <div class="icon lv2">😈</div>
+    <div>
+      <h2>Lv.2</h2>
+      <p>理不尽ギミック満載の激ムズアクション。死んで覚えるタイプ。</p>
+      <div class="tags"><span class="tag">ひとり用</span><span class="tag">激ムズ</span></div>
+    </div>
+    <div class="play">▶</div>
+  </a>
+</main>
+
+<footer>Created by <span class="name">Ao</span></footer>
+</body>
+</html>
