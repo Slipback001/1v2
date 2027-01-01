@@ -90,6 +90,16 @@
   #bar button { padding: 11px; font-size: 14px; }
   #bar[hidden] { display: none; }
   .hint { font-size: 12px; color: #7fa6c9; padding-bottom: 10px; text-align: center; }
+  #cheatPanel {
+    position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 6;
+    background: rgba(6,18,36,.94); border: 1.5px solid rgba(255,209,102,.55);
+    border-radius: 16px; padding: 14px; display: flex; flex-direction: column; gap: 10px;
+    box-shadow: 0 14px 40px rgba(0,0,0,.55);
+  }
+  #cheatPanel[hidden] { display: none; }
+  #cheatPanel .cheatTitle { font-size: 13px; font-weight: 800; color: #ffd166; text-align: left; }
+  #cheatPanel button { padding: 12px; font-size: 15px; }
+  #cheatPanel button.on { background: linear-gradient(180deg, #ffe29a, #f5a623); color: #5a3400; box-shadow: 0 6px 18px rgba(245,166,35,.4); }
 </style>
 </head>
 <body>
@@ -101,6 +111,12 @@
 
 <div id="stage">
   <canvas id="game" width="420" height="720"></canvas>
+  <div id="cheatPanel" hidden>
+    <div class="cheatTitle">チート</div>
+    <button id="cheatGoalBtn" class="ghost">確定ゴール: OFF</button>
+    <button id="cheatInvadeBtn" class="ghost">陣地侵入: OFF</button>
+    <button id="cheatCloseBtn" class="ghost">閉じる</button>
+  </div>
 
   <div class="overlay" id="menu">
     <h1>エア<span class="accent">ホッケー</span>対戦</h1>
@@ -178,8 +194,9 @@ let guestMallet = { x: W/2, y: 110, vx: 0, vy: 0 };
 let myTarget = null;         // 自分マレットの目標位置（共通座標）
 let snapshots = [];          // ゲスト用スナップショット履歴
 let goalFlash = 0, lastGoalMine = false;
-let cheatOn = false;       // 自分のチートON/OFF（名前が「ましろ」のときだけ使える）
-let guestCheat = false;    // ホスト側：ゲストのチート状態
+let cheatGoal = false;     // 自分のチート：確定ゴール（名前が「ましろ」のときだけ）
+let cheatInvade = false;   // 自分のチート：陣地侵入
+let guestCheatGoal = false, guestCheatInvade = false; // ホスト側：ゲストのチート状態
 let cheatShot = null;      // "host" | "guest" 確定ゴールショット中
 let cornerTime = 0;        // 角に挟まれている時間
 function cheatAvailable() { return myName === "ましろ"; }
@@ -229,14 +246,21 @@ function show(id) {
 function refreshSoundBtn() {
   const btn = $("soundBtn");
   if (cheatAvailable() && !$("bar").hidden) {
-    btn.textContent = "チート: " + (cheatOn ? "ON" : "OFF");
-    btn.style.borderColor = cheatOn ? "#ffd166" : "";
-    btn.style.color = cheatOn ? "#ffd166" : "";
+    const anyOn = cheatGoal || cheatInvade;
+    btn.textContent = "チート" + (anyOn ? " ●" : "");
+    btn.style.borderColor = anyOn ? "#ffd166" : "";
+    btn.style.color = anyOn ? "#ffd166" : "";
   } else {
     btn.textContent = "音: " + (soundOn ? "ON" : "OFF");
     btn.style.borderColor = "";
     btn.style.color = "";
+    $("cheatPanel").hidden = true;
   }
+  const g = $("cheatGoalBtn"), v = $("cheatInvadeBtn");
+  g.textContent = "確定ゴール: " + (cheatGoal ? "ON" : "OFF");
+  g.classList.toggle("on", cheatGoal);
+  v.textContent = "陣地侵入: " + (cheatInvade ? "ON" : "OFF");
+  v.classList.toggle("on", cheatInvade);
 }
 function updateScoreboard() {
   const mine = role === "guest" ? score.guest : score.host;
@@ -308,7 +332,7 @@ function clampMallet(m, isGuestSide, allowInvade) {
 }
 function cheatActiveFor(isHostSide) {
   // 物理判定はホスト/CPU側だけ。自分がホスト側なら自分のチート、ゲスト側なら受信した状態
-  return isHostSide ? (cheatOn && cheatAvailable()) : guestCheat;
+  return isHostSide ? (cheatGoal && cheatAvailable()) : guestCheatGoal;
 }
 function moveMalletToward(m, tx, ty, dt, maxSpeed) {
   const dx = tx - m.x, dy = ty - m.y;
@@ -513,7 +537,7 @@ function loop(now) {
     if (myTarget && phase !== "over") {
       moveMalletToward(myMallet(), myTarget.x, myTarget.y, dt, 2800);
     }
-    if (phase !== "over") clampMallet(myMallet(), role === "guest", cheatOn && cheatAvailable());
+    if (phase !== "over") clampMallet(myMallet(), role === "guest", cheatInvade && cheatAvailable());
     if (isAuthority()) {
       if (mode === "cpu") cpuThink(dt);
       if (phase === "countdown" && now >= phaseUntil) { phase = "play"; sendState(true); }
@@ -542,7 +566,7 @@ function sendState(force) {
 }
 function sendMallet() {
   const m = guestMallet;
-  sendMsg({ t: "mallet", x: m.x, y: m.y, vx: m.vx, vy: m.vy, cheat: cheatOn && cheatAvailable() });
+  sendMsg({ t: "mallet", x: m.x, y: m.y, vx: m.vx, vy: m.vy, cheatGoal: cheatGoal && cheatAvailable(), cheatInvade: cheatInvade && cheatAvailable() });
 }
 function mqttTopic(dir) { return "moko-airhockey/v1/" + roomCode.toLowerCase() + "/" + dir; }
 function sendMsg(msg) {
@@ -615,7 +639,8 @@ function cleanupTransport() {
 function backToMenu(msg) {
   cleanupTransport();
   mode = "menu"; role = null; phase = "idle";
-  cheatOn = false; guestCheat = false; cheatShot = null;
+  cheatGoal = false; cheatInvade = false;
+  guestCheatGoal = false; guestCheatInvade = false; cheatShot = null;
   score = { host: 0, guest: 0 };
   resetPositions(false);
   oppName = "あいて";
@@ -658,8 +683,9 @@ function handleMsg(msg, via, client) {
     } else if (msg.t === "mallet") {
       guestMallet.x = msg.x; guestMallet.y = msg.y;
       guestMallet.vx = msg.vx || 0; guestMallet.vy = msg.vy || 0;
-      guestCheat = !!msg.cheat && oppName === "ましろ";
-      clampMallet(guestMallet, true, guestCheat);
+      guestCheatGoal = !!msg.cheatGoal && oppName === "ましろ";
+      guestCheatInvade = !!msg.cheatInvade && oppName === "ましろ";
+      clampMallet(guestMallet, true, guestCheatInvade);
     } else if (msg.t === "rematch") {
       if (phase === "over") startMatch();
     } else if (msg.t === "ping") {
@@ -877,16 +903,22 @@ $("rematchBtn").addEventListener("click", () => {
 });
 $("soundBtn").addEventListener("click", () => {
   if (cheatAvailable() && !$("bar").hidden) {
-    cheatOn = !cheatOn;
+    $("cheatPanel").hidden = !$("cheatPanel").hidden;
     refreshSoundBtn();
-    if (role === "guest" && mode === "online") sendMallet();
-    beep(cheatOn ? 1320 : 660, .12, .12);
-    if (navigator.vibrate) navigator.vibrate(cheatOn ? [30, 40, 30] : 30);
   } else {
     soundOn = !soundOn;
     refreshSoundBtn();
   }
 });
+function cheatToggled() {
+  refreshSoundBtn();
+  if (role === "guest" && mode === "online") sendMallet();
+  beep(cheatGoal || cheatInvade ? 1320 : 660, .12, .12);
+  if (navigator.vibrate) navigator.vibrate(30);
+}
+$("cheatGoalBtn").addEventListener("click", () => { cheatGoal = !cheatGoal; cheatToggled(); });
+$("cheatInvadeBtn").addEventListener("click", () => { cheatInvade = !cheatInvade; cheatToggled(); });
+$("cheatCloseBtn").addEventListener("click", () => { $("cheatPanel").hidden = true; });
 $("copyBtn").addEventListener("click", async () => {
   try { await navigator.clipboard.writeText(roomCode); $("copyBtn").textContent = "コピーした！"; }
   catch (e) { $("waitErr").textContent = "コピーできなかった。コードを長押しでコピーしてね"; }
